@@ -67,7 +67,7 @@ Tarefa 0 (contrato + fixtures) ──┬──► Frente A: backend   (fix/push-
 - [x] Commit.
 
 ### A2. Rotas de aparelho, abertura e perfil
-- [ ] Testes de contrato que leem os fixtures da Tarefa 0:
+- [x] Testes de contrato que leem os fixtures da Tarefa 0:
   - `POST /push/devices` faz upsert e reatribui o token para outra conta;
   - token malformado devolve 422 `INVALID_PUSH_TOKEN`;
   - `seen` atualiza `last_seen_at` e `timezone`;
@@ -75,8 +75,8 @@ Tarefa 0 (contrato + fixtures) ──┬──► Frente A: backend   (fix/push-
   - `opened` só aceita um `send_id` do próprio usuário;
   - `PATCH` e `GET /users/me` com os campos novos;
   - sem bearer, a resposta é 401.
-- [ ] Implementar `push.routes.ts`, `push.service.ts` e `push.schemas.ts`, e os campos novos em `users`.
-- [ ] Commit.
+- [x] Implementar `push.routes.ts`, `push.service.ts` e `push.schemas.ts`, e os campos novos em `users`.
+- [x] Commit.
 
 ### A3. Motor puro `nextReengagementStep`
 - [ ] Tabela de testes da cadência:

@@ -82,6 +82,35 @@ const usersRoutes: FastifyPluginAsyncZod = async (fastify) => {
   )
 
   /**
+   * PATCH /users/me
+   * Mesmo corpo e resposta de PUT /users/me/profile (contrato do push, spec
+   * 2026-11-29 §7.1). O PUT continua para as versões instaladas do app.
+   */
+  fastify.patch(
+    '/me',
+    {
+      schema: {
+        tags: ['Users'],
+        summary: 'Atualizar perfil (parcial)',
+        description: 'Atualiza parcialmente o perfil. Envie apenas os campos que deseja alterar.',
+        security: [{ bearerAuth: [] }],
+        body: updateProfileBodySchema,
+        response: {
+          200: profileSchema,
+          401: errorSchema,
+          404: errorSchema,
+          422: errorSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const { sub: userId } = request.user as JwtPayload
+      const profile = await updateUserProfile(fastify, userId, request.body)
+      return reply.send(profile)
+    },
+  )
+
+  /**
    * POST /users/me/avatar
    * Recebe a foto (data URL base64), envia ao Storage e grava a URL no perfil.
    */
