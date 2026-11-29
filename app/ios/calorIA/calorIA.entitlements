@@ -24,5 +24,11 @@
 	<array>
 		<string>applinks:app.caloriaoficial.com.br</string>
 	</array>
+	<!--
+	  Push Notifications (APNs). O EAS sincroniza a capability com o App ID e
+	  ajusta para development nos perfis de desenvolvimento.
+	-->
+	<key>aps-environment</key>
+	<string>production</string>
 </dict>
 </plist>

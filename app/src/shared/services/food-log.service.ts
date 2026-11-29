@@ -1,4 +1,5 @@
 import api from './api';
+import { pushService } from './push.service';
 import { bindRequestToOwner, type SessionOwner } from './session-owner';
 import { todayString, tzOffsetMinutes } from '@shared/utils/date';
 
@@ -80,6 +81,7 @@ export const foodLogService = {
         { ...data, date: data.date ?? todayString() },
         config,
       );
+      pushService.onRecordSaved().catch(() => {});
       return response.data;
     } finally {
       binding?.release();

@@ -1,5 +1,6 @@
 // src/shared/services/diet.service.ts
 import api from './api';
+import { pushService } from './push.service';
 import { todayDayNumber, todayString, tzOffsetMinutes } from '@shared/utils/date';
 
 export type MealType = 'breakfast' | 'lunch' | 'snack' | 'dinner';
@@ -96,7 +97,12 @@ export const dietService = {
         tzOffsetMinutes: tzOffsetMinutes(),
         ...(opts?.completed != null ? { completed: opts.completed } : {}),
       })
-      .then((r) => r.data),
+      .then((r) => {
+        if (r.data?.is_completed) {
+          pushService.onRecordSaved().catch(() => {});
+        }
+        return r.data;
+      }),
   /** Geração assíncrona: cada chamada gera 1 dia; chamar em polling até completed. */
   stepJob: (jobId: string) =>
     // Gerar 1 dia via GPT-5 pode passar de 1 min — timeout bem acima do padrão.

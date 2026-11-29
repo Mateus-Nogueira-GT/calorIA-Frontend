@@ -187,3 +187,8 @@ dependencies {
         implementation jscFlavor
     }
 }
+
+// google-services.json nunca entra no git: no EAS vem do secret de arquivo GOOGLE_SERVICES_JSON.
+if (file("google-services.json").exists()) {
+    apply plugin: "com.google.gms.google-services"
+}

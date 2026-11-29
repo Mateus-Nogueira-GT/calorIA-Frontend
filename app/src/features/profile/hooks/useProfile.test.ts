@@ -1,7 +1,9 @@
 import { renderHook, waitFor } from '@testing-library/react-native';
 import { useProfile } from './useProfile';
 import { useAuthStore } from '@features/auth/store';
+import { authService } from '@shared/services/auth.service';
 import { profileService } from '@shared/services/profile.service';
+import { pushService } from '@shared/services/push.service';
 import { dateToString } from '@shared/utils/date';
 
 // G4: o gráfico semanal usa 1 request agregado (getSummary) no lugar de 7.
@@ -32,6 +34,10 @@ jest.mock('@shared/services/profile.service', () => ({
 
 jest.mock('@shared/services/auth.service', () => ({
   authService: { logout: jest.fn().mockResolvedValue({}) },
+}));
+
+jest.mock('@shared/services/push.service', () => ({
+  pushService: { unregisterOnLogout: jest.fn().mockResolvedValue(true) },
 }));
 
 beforeEach(() => {
@@ -80,6 +86,26 @@ describe('useProfile', () => {
       // Limpar o token aqui faria o usuário acreditar que a conta foi apagada.
       expect(useAuthStore.getState().token).toBe('tok');
       expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    });
+  });
+
+  describe('logout', () => {
+    it('remove o token de push do aparelho antes de encerrar a sessão', async () => {
+      const order: string[] = [];
+      (pushService.unregisterOnLogout as jest.Mock).mockImplementationOnce(async () => {
+        order.push('push-delete');
+        return true;
+      });
+      (authService.logout as jest.Mock).mockImplementationOnce(async () => {
+        order.push('auth-logout');
+        return {};
+      });
+
+      const { result } = renderHook(() => useProfile());
+      await result.current.handleLogout();
+
+      expect(order).toEqual(['push-delete', 'auth-logout']);
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
     });
   });
 });
