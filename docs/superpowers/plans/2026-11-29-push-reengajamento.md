@@ -55,16 +55,16 @@ Tarefa 0 (contrato + fixtures) ──┬──► Frente A: backend   (fix/push-
 ## Frente A: backend (`fix/push-backend`)
 
 ### A1. Migrations 034 e 035 e a função `user_last_registro`
-- [ ] Criar o harness `backend/src/modules/push/push.integration.test.ts`:
+- [x] Criar o harness `backend/src/modules/push/push.integration.test.ts`:
   - variável `PUSH_TEST_DATABASE_URL`, com guarda `push_test`;
   - aplica 001, 003, 006, 011, 022, 033 e as novas migrations.
-- [ ] Testes que falham:
+- [x] Testes que falham:
   - cascata de `push_devices`, `push_enrollments` e `push_sends` na exclusão da conta, rodando como `supabase_auth_admin` (lição da 033);
   - os `UNIQUE`s;
   - os CHECKs;
   - `user_last_registro` com dados em `meals`, em `diet_meals` e em `weight_entries`, e com fusos diferentes.
-- [ ] Escrever as migrations: idempotentes e com RLS fechada. Qualquer trigger nova precisa ser `SECURITY DEFINER`, com `search_path` fixo.
-- [ ] Commit.
+- [x] Escrever as migrations: idempotentes e com RLS fechada. Qualquer trigger nova precisa ser `SECURITY DEFINER`, com `search_path` fixo.
+- [x] Commit.
 
 ### A2. Rotas de aparelho, abertura e perfil
 - [ ] Testes de contrato que leem os fixtures da Tarefa 0:
