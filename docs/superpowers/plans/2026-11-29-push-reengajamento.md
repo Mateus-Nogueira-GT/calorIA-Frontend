@@ -123,7 +123,7 @@ Tarefa 0 (contrato + fixtures) ──┬──► Frente A: backend   (fix/push-
   - o endpoint de recibos é protegido.
 - [x] Configurar `schedules` em `vercel.json`: o tick a cada 15 min e os recibos a cada hora, só em produção. Conferir a sintaxe com a skill `vercel:vercel-schedules`.
 - [x] Commit.
-- [ ] Rodar typecheck, a suíte completa e todas as integrações.
+- [x] Rodar typecheck, a suíte completa e todas as integrações.
 
 ---
 
