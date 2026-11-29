@@ -117,6 +117,8 @@ function deferred<T>() {
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  apiMock.post.mockReset();
+  apiMock.delete.mockReset();
   await AsyncStorage.clear();
   resetPushRuntimeState();
   setPlatform(registerFixture.platform);
@@ -248,6 +250,58 @@ describe('pushService — deduplicação, seen, logout e isolamento de sessão (
       { ...registerFixture, timezone: seenFixture.timezone },
       expect.any(Object),
     );
+  });
+
+  it('a cada nova abertura do app com permissão concedida, chama POST /push/devices mesmo com os mesmos dados persistidos (reativa aparelho desativado pelo Expo)', async () => {
+    notificationsMock.getPermissionsAsync.mockResolvedValue({ granted: true, status: 'granted' });
+
+    // 1ª abertura: registra e persiste no AsyncStorage
+    expect(await pushService.registerCurrentDevice()).toBe(true);
+    expect(apiMock.post).toHaveBeenCalledTimes(1);
+
+    // Simula fechar e abrir o app novamente: memória zerada, AsyncStorage preservado
+    resetPushRuntimeState();
+    apiMock.post.mockClear();
+
+    // 2ª abertura: mesmos token/fuso/versão/conta -> DEVE chamar POST /push/devices de novo
+    expect(await pushService.registerCurrentDevice()).toBe(true);
+    expect(apiMock.post).toHaveBeenCalledTimes(1);
+    expect(apiMock.post).toHaveBeenCalledWith(
+      '/push/devices',
+      registerFixture,
+      expect.objectContaining({ caloriaOwner: { userId: 'user-1', generation: 1 } }),
+    );
+
+    // Dentro da mesma 2ª abertura sem mudança: não repete
+    expect(await pushService.registerCurrentDevice()).toBe(false);
+    expect(apiMock.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('se a abertura falhou offline, voltar ao primeiro plano registra o aparelho e o logout ainda remove o token persistido', async () => {
+    notificationsMock.getPermissionsAsync.mockResolvedValue({ granted: true, status: 'granted' });
+
+    // Abertura anterior salvou o token no AsyncStorage
+    await pushService.registerCurrentDevice();
+    resetPushRuntimeState();
+    apiMock.post.mockClear();
+
+    // Nova abertura offline: POST /push/devices falha
+    apiMock.post.mockRejectedValueOnce(new Error('offline'));
+    expect(await pushService.registerCurrentDevice()).toBe(false);
+
+    // Voltar para primeiro plano com rede: reenvia POST /push/devices para reativar
+    apiMock.post.mockResolvedValueOnce({ status: 204, data: undefined });
+    expect(await pushService.reportForegroundSeen()).toBe(true);
+    expect(apiMock.post).toHaveBeenLastCalledWith(
+      '/push/devices',
+      registerFixture,
+      expect.objectContaining({ caloriaOwner: { userId: 'user-1', generation: 1 } }),
+    );
+
+    // Mesmo se a abertura seguinte falhar offline, logout ainda conhece o token persistido
+    resetPushRuntimeState();
+    expect(await pushService.unregisterOnLogout()).toBe(true);
+    expect(apiMock.delete).toHaveBeenCalledWith(deleteFixture.path);
   });
 
   it('lida com 422 INVALID_PUSH_TOKEN sem lançar erro nem gravar o token rejeitado', async () => {

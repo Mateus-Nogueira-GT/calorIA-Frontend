@@ -97,15 +97,19 @@ export function parseNotificationTap(data: unknown): ParsedNotificationTap | nul
   return { sendId, route };
 }
 
-let cachedDevice: RegisteredDeviceSnapshot | null = null;
-let loadedDeviceFromStorage = false;
+/**
+ * Estado registrado NESTA abertura do app (apenas em memória).
+ * Em toda abertura nova começa `null` para garantir que `POST /push/devices`
+ * rode e reative aparelhos desativados pelo Expo (`disabled_at`), evitando
+ * chamadas duplicadas apenas dentro da mesma abertura.
+ */
+let sessionRegisteredDevice: RegisteredDeviceSnapshot | null = null;
 let registerInFlight: Promise<boolean> | null = null;
 let registerInFlightOwner: SessionOwner | null = null;
 const reportedOpenedSendIds = new Set<string>();
 
 export function resetPushRuntimeState(): void {
-  cachedDevice = null;
-  loadedDeviceFromStorage = false;
+  sessionRegisteredDevice = null;
   registerInFlight = null;
   registerInFlightOwner = null;
   reportedOpenedSendIds.clear();
@@ -135,15 +139,10 @@ async function writePromptHistory(userId: string, history: PromptHistory): Promi
   }
 }
 
-async function readRegisteredDevice(): Promise<RegisteredDeviceSnapshot | null> {
-  if (loadedDeviceFromStorage) return cachedDevice;
-  loadedDeviceFromStorage = true;
+async function readPersistedDevice(): Promise<RegisteredDeviceSnapshot | null> {
   try {
     const raw = await kvStorage.getItem(DEVICE_STORAGE_KEY);
-    if (!raw) {
-      cachedDevice = null;
-      return null;
-    }
+    if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<RegisteredDeviceSnapshot>;
     if (
       typeof parsed.userId === 'string' &&
@@ -152,19 +151,16 @@ async function readRegisteredDevice(): Promise<RegisteredDeviceSnapshot | null> 
       typeof parsed.timezone === 'string' &&
       typeof parsed.app_version === 'string'
     ) {
-      cachedDevice = parsed as RegisteredDeviceSnapshot;
-      return cachedDevice;
+      return parsed as RegisteredDeviceSnapshot;
     }
   } catch {
     // Storage corrompido: ignora e recria no próximo registro.
   }
-  cachedDevice = null;
   return null;
 }
 
 async function writeRegisteredDevice(snapshot: RegisteredDeviceSnapshot): Promise<void> {
-  cachedDevice = snapshot;
-  loadedDeviceFromStorage = true;
+  sessionRegisteredDevice = snapshot;
   try {
     await kvStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify(snapshot));
   } catch {
@@ -173,8 +169,7 @@ async function writeRegisteredDevice(snapshot: RegisteredDeviceSnapshot): Promis
 }
 
 async function clearRegisteredDevice(): Promise<void> {
-  cachedDevice = null;
-  loadedDeviceFromStorage = true;
+  sessionRegisteredDevice = null;
   try {
     await kvStorage.removeItem(DEVICE_STORAGE_KEY);
   } catch {
@@ -221,9 +216,7 @@ async function runRegisterCurrentDevice(owner: SessionOwner): Promise<boolean> {
     app_version: getNativeAppVersion(),
   };
 
-  const previous = await readRegisteredDevice();
-  if (!isCurrentOwner(owner)) return false;
-  if (isSameDeviceSnapshot(previous, nextSnapshot)) {
+  if (isSameDeviceSnapshot(sessionRegisteredDevice, nextSnapshot)) {
     return false;
   }
 
@@ -325,8 +318,9 @@ export const pushService = {
 
   /**
    * Obtém o token Expo (somente quando a permissão do sistema já está
-   * concedida) e faz POST /push/devices se conta, token, fuso ou versão
-   * mudaram desde o último registro.
+   * concedida) e faz POST /push/devices uma vez a cada abertura do app (para
+   * reativar aparelhos que o Expo tenha desativado) ou quando conta, token,
+   * fuso ou versão mudarem dentro da mesma abertura.
    */
   registerCurrentDevice(): Promise<boolean> {
     const owner = captureSessionOwner();
@@ -361,9 +355,7 @@ export const pushService = {
     const owner = captureSessionOwner();
     if (!owner.userId || !hasNativeNotificationsModule()) return false;
 
-    const registered = await readRegisteredDevice();
-    if (!isCurrentOwner(owner)) return false;
-
+    const registered = sessionRegisteredDevice;
     if (!registered || registered.userId !== owner.userId) {
       return pushService.registerCurrentDevice();
     }
@@ -394,7 +386,7 @@ export const pushService = {
    */
   async unregisterOnLogout(): Promise<boolean> {
     usePushPromptStore.getState().dismiss();
-    const registered = await readRegisteredDevice();
+    const registered = sessionRegisteredDevice ?? (await readPersistedDevice());
     try {
       if (!registered?.token) return false;
       await api.delete(`/push/devices/${encodeURIComponent(registered.token)}`);

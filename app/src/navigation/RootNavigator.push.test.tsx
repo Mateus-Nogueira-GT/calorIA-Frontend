@@ -2,6 +2,7 @@ import React from 'react';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Linking } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, render, waitFor } from '@testing-library/react-native';
 import * as Notifications from 'expo-notifications';
 import { RootNavigator } from './RootNavigator';
@@ -111,8 +112,9 @@ function makeResponse(data: Record<string, unknown>) {
   };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   jest.clearAllMocks();
+  await AsyncStorage.clear();
   notificationsMock.__reset();
   resetPushRuntimeState();
   globalWithExpo.expo = {
@@ -268,5 +270,55 @@ describe('RootNavigator — toque na notificação (B4)', () => {
         expect(apiMock.post).not.toHaveBeenCalledWith('/push/opened', expect.anything(), expect.anything());
       },
     );
+  });
+
+  describe('reativação do aparelho a cada abertura', () => {
+    it('chama POST /push/devices a cada abertura quando a permissão já está concedida, sem abrir diálogo do sistema', async () => {
+      const requestPermissionsAsync = jest.fn();
+      globalWithExpo.expo = {
+        modules: {
+          ExpoNotificationPermissionsModule: {
+            getPermissionsAsync: jest.fn().mockResolvedValue({ granted: true, status: 'granted' }),
+            requestPermissionsAsync,
+          },
+          ExpoPushTokenManager: { getDevicePushTokenAsync: jest.fn() },
+          ExponentConstants: { nativeAppVersion: '1.0.2' },
+        },
+      };
+
+      useAuthStore.setState({
+        isAuthenticated: true,
+        user: { id: 'u1', name: 'Ana', email: 'ana@example.test' },
+        hasHydrated: true,
+        profileComplete: true,
+        sessionGeneration: 1,
+      });
+
+      // 1ª abertura
+      const firstLaunch = render(<RootNavigator />);
+      await waitFor(() => {
+        expect(apiMock.post).toHaveBeenCalledWith(
+          '/push/devices',
+          expect.objectContaining({ token: 'ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]' }),
+          expect.objectContaining({ caloriaOwner: { userId: 'u1', generation: 1 } }),
+        );
+      });
+      firstLaunch.unmount();
+
+      // 2ª abertura (processo novo, AsyncStorage mantido)
+      resetPushRuntimeState();
+      apiMock.post.mockClear();
+
+      const secondLaunch = render(<RootNavigator />);
+      await waitFor(() => {
+        expect(apiMock.post).toHaveBeenCalledWith(
+          '/push/devices',
+          expect.objectContaining({ token: 'ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]' }),
+          expect.objectContaining({ caloriaOwner: { userId: 'u1', generation: 1 } }),
+        );
+      });
+      expect(requestPermissionsAsync).not.toHaveBeenCalled();
+      secondLaunch.unmount();
+    });
   });
 });
