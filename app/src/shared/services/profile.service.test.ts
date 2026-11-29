@@ -1,13 +1,26 @@
 import { describe, it, expect, beforeEach, jest } from '@jest/globals';
+import fs from 'node:fs';
+import path from 'node:path';
 
 jest.mock('./api', () => ({
   __esModule: true,
-  default: { post: jest.fn(), get: jest.fn(), put: jest.fn(), delete: jest.fn() },
+  default: { post: jest.fn(), get: jest.fn(), put: jest.fn(), patch: jest.fn(), delete: jest.fn() },
 }));
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const api = require('./api').default;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { profileService } = require('./profile.service');
+
+const fixturesDir = path.resolve(
+  __dirname,
+  '../../../../docs/superpowers/specs/fixtures/push-contract',
+);
+const profilePatchFixture = JSON.parse(
+  fs.readFileSync(path.join(fixturesDir, 'profile.patch.json'), 'utf8'),
+) as { valid: Array<Record<string, unknown>>; invalid: Array<Record<string, unknown>> };
+const profileResponseFixture = JSON.parse(
+  fs.readFileSync(path.join(fixturesDir, 'profile.response.json'), 'utf8'),
+) as Record<string, unknown>;
 
 describe('profileService.uploadAvatar', () => {
   beforeEach(() => {
@@ -47,4 +60,22 @@ describe('profileService.deleteAccount', () => {
     expect(url).toBe('/users/me');
     expect(config?.timeout).toBeGreaterThanOrEqual(60000);
   });
+});
+
+describe('profileService.patchMe (contrato push)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it.each(profilePatchFixture.valid)(
+    'envia PATCH /users/me para o payload do fixture %o e devolve o perfil',
+    async (payload) => {
+      api.patch.mockResolvedValueOnce({ data: { ...profileResponseFixture, ...payload } });
+
+      const result = await profileService.patchMe(payload);
+
+      expect(api.patch).toHaveBeenCalledWith('/users/me', payload);
+      expect(result).toEqual({ ...profileResponseFixture, ...payload });
+    },
+  );
 });

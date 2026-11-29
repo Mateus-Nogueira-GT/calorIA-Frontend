@@ -18,6 +18,12 @@ export interface BackendProfile {
   height_cm: number | null;
   weight_kg: number | null;
   goal: string | null;
+  /** Meta de peso opcional (20–400 kg) usada no push de reengajamento e na evolução. */
+  target_weight_kg?: number | null;
+  /** Preferência global de lembretes por push (padrão true no backend). */
+  push_reminders_enabled?: boolean;
+  /** Exibe peso/quilos na notificação de tela bloqueada (padrão false no backend). */
+  push_show_numbers?: boolean;
 }
 
 /** Onboarding concluído? Sem estes três não existe dieta possível. */
@@ -31,8 +37,17 @@ export interface UpdateProfileInput {
   avatar_url?: string | null;
 }
 
+export interface PatchMeInput {
+  target_weight_kg?: number | null;
+  push_reminders_enabled?: boolean;
+  push_show_numbers?: boolean;
+}
+
 export const profileService = {
   getMe: () => api.get<BackendProfile>('/users/me').then((r) => r.data),
+
+  patchMe: (input: PatchMeInput) =>
+    api.patch<BackendProfile>('/users/me', input).then((r) => r.data),
 
   updateProfile: (input: UpdateProfileInput) =>
     api.put<BackendProfile>('/users/me/profile', input).then((r) => r.data),

@@ -63,6 +63,16 @@ describe('ProfileScreen', () => {
     expect(navigate).toHaveBeenCalledWith('ProfileCoachPersonality');
   });
 
+  it('navega para a tela de notificações', async () => {
+    const navigate = jest.fn();
+    const { findByTestId } = render(
+      <ProfileScreen navigation={{ navigate } as never} route={{} as never} />,
+    );
+
+    fireEvent.press(await findByTestId('profile-notifications-btn'));
+    expect(navigate).toHaveBeenCalledWith('ProfileNotifications');
+  });
+
   it('oferece a exclusão de conta no menu', async () => {
     const navigation = { navigate: jest.fn() } as never;
     const { findByTestId } = render(<ProfileScreen navigation={navigation} route={{} as never} />);

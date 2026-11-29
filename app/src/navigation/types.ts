@@ -54,6 +54,7 @@ export type RootStackParamList = {
   App: undefined;
   ProfileGoals: undefined;
   ProfileCoachPersonality: undefined;
+  ProfileNotifications: undefined;
   ProfileEdit: undefined;
   /** Saiu da tab bar (7 abas truncavam em telas pequenas) — acessada pelo Perfil. */
   Evolution: undefined;

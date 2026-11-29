@@ -10,6 +10,7 @@ import { ResetPasswordScreen } from '@features/auth/screens/ResetPasswordScreen'
 import { ProfileSetupScreen } from '@features/auth/screens/ProfileSetupScreen';
 import { ProfileGoalsScreen } from '@features/profile/screens/ProfileGoalsScreen';
 import { ProfileCoachPersonalityScreen } from '@features/profile/screens/ProfileCoachPersonalityScreen';
+import { ProfileNotificationsScreen } from '@features/profile/screens/ProfileNotificationsScreen';
 import { ProfileEditScreen } from '@features/profile/screens/ProfileEditScreen';
 import { EvolutionScreen } from '@features/evolution/screens/EvolutionScreen';
 import { BrandTabNavigator } from './BrandTabNavigator';
@@ -252,6 +253,11 @@ export function RootNavigator(): React.JSX.Element {
             name="ProfileCoachPersonality"
             component={ProfileCoachPersonalityScreen}
             options={{ headerShown: true, title: 'Personalidade do Coach' }}
+          />
+          <RootStack.Screen
+            name="ProfileNotifications"
+            component={ProfileNotificationsScreen}
+            options={{ headerShown: true, title: 'Notificações' }}
           />
           <RootStack.Screen
             name="ProfileEdit"
