@@ -37,3 +37,15 @@ export function getDeviceTimezone(): string {
 export function getNativeAppVersion(): string {
   return 'web';
 }
+
+export async function getInitialNotificationData(): Promise<Record<string, unknown> | null> {
+  return null;
+}
+
+export function clearInitialNotificationResponse(): void {}
+
+export function subscribeNotificationResponses(
+  _onData: (data: Record<string, unknown>) => void,
+): () => void {
+  return () => {};
+}

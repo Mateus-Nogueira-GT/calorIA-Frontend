@@ -61,16 +61,54 @@ export const usePushPromptStore = create<PushPromptState>((set) => ({
   dismiss: () => set({ visible: false, owner: null }),
 }));
 
+export type PushRouteTarget =
+  | { name: 'Scanner'; params: { screen: 'Capture' } }
+  | { name: 'App'; params: { screen: 'Dashboard' | 'Coach' } }
+  | { name: 'Evolution' };
+
+export interface ParsedNotificationTap {
+  sendId: string | null;
+  route: PushRouteTarget;
+}
+
+const REENGAGEMENT_DEEP_LINKS: Record<string, PushRouteTarget> = {
+  scanner: { name: 'Scanner', params: { screen: 'Capture' } },
+  diet_today: { name: 'App', params: { screen: 'Dashboard' } },
+  evolution: { name: 'Evolution' },
+  coach: { name: 'App', params: { screen: 'Coach' } },
+  dashboard: { name: 'App', params: { screen: 'Dashboard' } },
+};
+
+/**
+ * Converte o `data` da notificação no destino do app (contrato §7.2 e
+ * `notification-payloads.json`). Ignora `kind` e `deep_link` desconhecidos.
+ */
+export function parseNotificationTap(data: unknown): ParsedNotificationTap | null {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const record = data as Record<string, unknown>;
+  if (record.kind !== 'reengagement') return null;
+  if (typeof record.deep_link !== 'string') return null;
+  const route = REENGAGEMENT_DEEP_LINKS[record.deep_link];
+  if (!route) return null;
+  const sendId =
+    typeof record.send_id === 'string' && record.send_id.trim().length > 0
+      ? record.send_id.trim()
+      : null;
+  return { sendId, route };
+}
+
 let cachedDevice: RegisteredDeviceSnapshot | null = null;
 let loadedDeviceFromStorage = false;
 let registerInFlight: Promise<boolean> | null = null;
 let registerInFlightOwner: SessionOwner | null = null;
+const reportedOpenedSendIds = new Set<string>();
 
 export function resetPushRuntimeState(): void {
   cachedDevice = null;
   loadedDeviceFromStorage = false;
   registerInFlight = null;
   registerInFlightOwner = null;
+  reportedOpenedSendIds.clear();
   usePushPromptStore.setState({ visible: false, owner: null });
 }
 
@@ -365,6 +403,32 @@ export const pushService = {
       return false;
     } finally {
       await clearRegisteredDevice();
+    }
+  },
+
+  /**
+   * Registra a abertura de uma notificação via POST /push/opened (contrato §7.1).
+   * Deduplica por send_id em memória para evitar envio duplo quando cold start e
+   * listener de resposta disparam pelo mesmo toque.
+   */
+  async reportNotificationOpened(sendId: string): Promise<boolean> {
+    const normalized = sendId.trim();
+    if (!normalized) return false;
+    const owner = captureSessionOwner();
+    if (!owner.userId) return false;
+    const dedupeKey = `${owner.userId}:${normalized}`;
+    if (reportedOpenedSendIds.has(dedupeKey)) return false;
+
+    reportedOpenedSendIds.add(dedupeKey);
+    const binding = bindRequestToOwner(owner);
+    try {
+      await api.post('/push/opened', { send_id: normalized }, binding.config);
+      return true;
+    } catch {
+      reportedOpenedSendIds.delete(dedupeKey);
+      return false;
+    } finally {
+      binding.release();
     }
   },
 };

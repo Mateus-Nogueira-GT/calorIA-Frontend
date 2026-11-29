@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, AppState, Linking, Platform, StyleSheet, View } from 'react-native';
-import { NavigationContainer } from '@react-navigation/native';
+import { NavigationContainer, useNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { WelcomeScreen } from '@features/auth/screens/WelcomeScreen';
 import { RegisterScreen } from '@features/auth/screens/RegisterScreen';
@@ -19,7 +19,16 @@ import { useAuthStore } from '@features/auth/store';
 import { useCoachStore } from '@features/coach/store';
 import { dietService } from '@shared/services/diet.service';
 import { isProfileComplete, profileService } from '@shared/services/profile.service';
-import { pushService } from '@shared/services/push.service';
+import {
+  clearInitialNotificationResponse,
+  getInitialNotificationData,
+  subscribeNotificationResponses,
+} from '@shared/services/native-notifications';
+import {
+  parseNotificationTap,
+  pushService,
+  type ParsedNotificationTap,
+} from '@shared/services/push.service';
 import { PushPermissionSheet } from '@shared/components/PushPermissionSheet';
 import type { LinkingOptions } from '@react-navigation/native';
 import type { AuthStackParamList, RootStackParamList } from './types';
@@ -55,7 +64,9 @@ export const linking: LinkingOptions<RootStackParamList> = {
         screens: {
           Community: {
             // Link frio para post/desafio: o Feed fica embaixo, e o "voltar" cai nele.
-            initialRouteName: 'Feed',
+            // Cast: PathConfigMap do React Navigation v6 distribui a união de
+            // NavigatorScreenParams no TS 5.8 e estreita initialRouteName para undefined.
+            initialRouteName: 'Feed' as never,
             screens: {
               PostComments: 'post/:postId',
               ChallengeLeaderboard: 'challenge/:code',
@@ -121,9 +132,39 @@ function AuthNavigator({
 }
 
 export function RootNavigator(): React.JSX.Element {
+  const navigationRef = useNavigationContainerRef<RootStackParamList>();
+  const [navReady, setNavReady] = useState(false);
+  const [pendingPushTap, setPendingPushTap] = useState<ParsedNotificationTap | null>(null);
   const pendingInvite = useInviteStore((s) => s.token);
   const inviteHydrated = useInviteStore((s) => s.hydrated);
   const [inviteAuthRequested, setInviteAuthRequested] = useState(false);
+
+  // Push (B4): captura toque em notificação com o app fechado (cold start) ou
+  // aberto e guarda até a navegação autenticada montar.
+  useEffect(() => {
+    let active = true;
+    const handleData = (data: Record<string, unknown>, fromColdStart: boolean) => {
+      const parsed = parseNotificationTap(data);
+      if (!parsed) return;
+      if (fromColdStart) clearInitialNotificationResponse();
+      if (active) setPendingPushTap(parsed);
+    };
+
+    getInitialNotificationData()
+      .then((data) => {
+        if (data) handleData(data, true);
+      })
+      .catch(() => {});
+
+    const unsubscribe = subscribeNotificationResponses((data) => {
+      handleData(data, false);
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
   useEffect(() => {
     if (!inviteHydrated) return;
     const receive = (url: string) => {
@@ -216,6 +257,35 @@ export function RootNavigator(): React.JSX.Element {
     };
   }, [showAuthenticatedApp, currentUserId]);
 
+  const showingInvite = Boolean(pendingInvite && !inviteAuthRequested && hasHydrated);
+
+  // Push (B4): navega para o destino da notificação somente depois de a
+  // navegação autenticada estar pronta e registra POST /push/opened.
+  useEffect(() => {
+    if (
+      !pendingPushTap ||
+      !showAuthenticatedApp ||
+      showingInvite ||
+      !navReady ||
+      !navigationRef.isReady()
+    ) {
+      return;
+    }
+    const tap = pendingPushTap;
+    setPendingPushTap(null);
+    const { route, sendId } = tap;
+    if (route.name === 'Evolution') {
+      navigationRef.navigate('Evolution');
+    } else if (route.name === 'Scanner') {
+      navigationRef.navigate('Scanner', route.params);
+    } else {
+      navigationRef.navigate('App', route.params);
+    }
+    if (sendId) {
+      pushService.reportNotificationOpened(sendId).catch(() => {});
+    }
+  }, [pendingPushTap, showAuthenticatedApp, showingInvite, navReady, navigationRef]);
+
   // Espera o persist reidratar a sessão antes de decidir a navegação —
   // senão o usuário logado vê a tela de login piscar a cada abertura.
   if ((!hasHydrated || checkingProfile) && !isAppPreviewEnabled()) {
@@ -226,7 +296,7 @@ export function RootNavigator(): React.JSX.Element {
     );
   }
 
-  if (pendingInvite && !inviteAuthRequested && hasHydrated) {
+  if (showingInvite && pendingInvite) {
     return (
       <InviteScreen
         token={pendingInvite}
@@ -241,7 +311,11 @@ export function RootNavigator(): React.JSX.Element {
   }
 
   return (
-    <NavigationContainer linking={linking}>
+    <NavigationContainer
+      ref={navigationRef}
+      onReady={() => setNavReady(true)}
+      linking={linking}
+    >
       {showAuthenticatedApp ? (
         <RootStack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
           <RootStack.Screen name="App" component={BrandTabNavigator} />

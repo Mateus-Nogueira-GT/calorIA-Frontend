@@ -7,6 +7,7 @@ import { useAuthStore } from '@features/auth/store';
 import api from './api';
 import {
   PUSH_PROMPT_POLICY,
+  parseNotificationTap,
   pushService,
   resetPushRuntimeState,
   usePushPromptStore,
@@ -40,6 +41,19 @@ const seenFixture = JSON.parse(
 const deleteFixture = JSON.parse(
   fs.readFileSync(path.join(fixturesDir, 'device-delete.json'), 'utf8'),
 ) as { method: string; path: string; status: number };
+const openedFixture = JSON.parse(
+  fs.readFileSync(path.join(fixturesDir, 'opened.request.json'), 'utf8'),
+) as { send_id: string };
+const payloadsFixture = JSON.parse(
+  fs.readFileSync(path.join(fixturesDir, 'notification-payloads.json'), 'utf8'),
+) as {
+  android_channel_id: string;
+  known: Array<{
+    data: { kind: string; send_id: string; step: number; deep_link: string };
+    route: { name: string; params?: { screen: string } };
+  }>;
+  ignored: Array<{ data: Record<string, unknown> }>;
+};
 
 const apiMock = api as unknown as { post: jest.Mock; delete: jest.Mock };
 const notificationsMock = Notifications as unknown as {
@@ -317,5 +331,33 @@ describe('pushService — deduplicação, seen, logout e isolamento de sessão (
 
     await expect(accepting).resolves.toBe(false);
     expect(apiMock.post).not.toHaveBeenCalled();
+  });
+});
+
+describe('pushService — parseNotificationTap e POST /push/opened (B4)', () => {
+  it.each(payloadsFixture.known)(
+    'mapeia passo $data.step ($data.deep_link) para a rota exata do contrato',
+    ({ data, route }) => {
+      expect(parseNotificationTap(data)).toEqual({
+        sendId: data.send_id,
+        route,
+      });
+    },
+  );
+
+  it.each(payloadsFixture.ignored)('ignora payload desconhecido %o', ({ data }) => {
+    expect(parseNotificationTap(data)).toBeNull();
+  });
+
+  it('reportNotificationOpened envia POST /push/opened com send_id e deduplica o mesmo toque', async () => {
+    expect(await pushService.reportNotificationOpened(openedFixture.send_id)).toBe(true);
+    expect(await pushService.reportNotificationOpened(openedFixture.send_id)).toBe(false);
+
+    expect(apiMock.post).toHaveBeenCalledTimes(1);
+    expect(apiMock.post).toHaveBeenCalledWith(
+      '/push/opened',
+      openedFixture,
+      expect.objectContaining({ caloriaOwner: { userId: 'user-1', generation: 1 } }),
+    );
   });
 });

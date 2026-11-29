@@ -183,3 +183,66 @@ export function getNativeAppVersion(): string {
   }
   return FALLBACK_APP_VERSION;
 }
+
+function extractNotificationData(response: unknown): Record<string, unknown> | null {
+  const data = (
+    response as { notification?: { request?: { content?: { data?: unknown } } } } | null | undefined
+  )?.notification?.request?.content?.data;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  return data as Record<string, unknown>;
+}
+
+/**
+ * Lê a notificação que abriu o app fechado (cold start), sem depender do
+ * módulo nativo em binários antigos.
+ */
+export async function getInitialNotificationData(): Promise<Record<string, unknown> | null> {
+  const notifications = loadNotificationsModule();
+  if (!notifications) return null;
+  try {
+    const syncResponse =
+      typeof notifications.getLastNotificationResponse === 'function'
+        ? notifications.getLastNotificationResponse()
+        : undefined;
+    if (syncResponse !== undefined) {
+      return extractNotificationData(syncResponse);
+    }
+    if (typeof notifications.getLastNotificationResponseAsync === 'function') {
+      const asyncResponse = await notifications.getLastNotificationResponseAsync();
+      return extractNotificationData(asyncResponse);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function clearInitialNotificationResponse(): void {
+  const notifications = loadNotificationsModule();
+  if (!notifications) return;
+  try {
+    if (typeof notifications.clearLastNotificationResponse === 'function') {
+      notifications.clearLastNotificationResponse();
+    } else if (typeof notifications.clearLastNotificationResponseAsync === 'function') {
+      notifications.clearLastNotificationResponseAsync().catch(() => {});
+    }
+  } catch {
+    // Ignora falha ao limpar resposta consumida.
+  }
+}
+
+export function subscribeNotificationResponses(
+  onData: (data: Record<string, unknown>) => void,
+): () => void {
+  const notifications = loadNotificationsModule();
+  if (!notifications || typeof notifications.addNotificationResponseReceivedListener !== 'function') {
+    return () => {};
+  }
+  const subscription = notifications.addNotificationResponseReceivedListener((response) => {
+    const data = extractNotificationData(response);
+    if (data) onData(data);
+  });
+  return () => {
+    subscription.remove();
+  };
+}
