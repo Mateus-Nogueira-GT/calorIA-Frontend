@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { pushContract } from '../../shared/testing/push-contract.js'
 import {
   createPushUser,
@@ -21,6 +21,9 @@ import { addDays } from './zoned-time.js'
  * Tick do reengajamento contra PostgreSQL real e um cliente Expo falso (A4).
  * São Paulo = UTC−3. Ticks de 15 em 15 minutos com relógio controlado.
  */
+// Cada teste simula até 24 h de ticks de 15 min: o limite padrão de 5 s estoura em
+// máquina carregada, e o tick que fica rodando contamina o teste seguinte.
+vi.setConfig({ testTimeout: 120_000 })
 ;(pushTestUrl ? describe : describe.skip)('reengajamento / tick em PostgreSQL real', () => {
   const db = pushTestDb(8)
   const silent = { info: () => {}, warn: () => {}, error: () => {} }
