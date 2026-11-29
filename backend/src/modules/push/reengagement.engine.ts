@@ -168,8 +168,8 @@ function clock(value: string): number {
   return m
 }
 
-/** Horário permitido para um alvo: [quietEnd, quietStart). */
-function allowed(minutes: number, rules: ReengagementRules) {
+/** Horário local permitido (fora do silêncio noturno): [quietEnd, quietStart). */
+export function allowed(minutes: number, rules: ReengagementRules) {
   return minutes >= clock(rules.quietEnd) && minutes < clock(rules.quietStart)
 }
 

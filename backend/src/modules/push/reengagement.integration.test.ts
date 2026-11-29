@@ -436,6 +436,102 @@ import { addDays } from './zoned-time.js'
     expect(fake.messages().map((m) => m.data.step)).toEqual([2])
   })
 
+  it('R3 pelo banco: push recente (outro tipo, dry_run ou reserva) bloqueia o passo devido', async () => {
+    const cases = [
+      ['social', null, null, 'sent', null],
+      ['reengagement', '2026-11-10', 1, 'dry_run', null],
+      ['reengagement', '2026-11-10', 1, 'failed', 'in_flight'],
+    ] as const
+    const users: string[] = []
+    for (const [kind, episode, step, status, reason] of cases) {
+      const u = await stalledUser('2026-11-20')
+      users.push(u)
+      await db`INSERT INTO push_enrollments(user_id, episode_date, enrolled_day) VALUES (${u}, '2026-11-20', 0)`
+      await db`INSERT INTO push_sends(user_id, kind, episode_date, step, status, reason, sent_at)
+        VALUES (${u}, ${kind}, ${episode}, ${step}, ${status}, ${reason}, '2026-11-22T12:15:00Z')`
+    }
+    const fake = fakeClient()
+    const c = clock('2026-11-22T22:15:00Z')
+    await runReengagementTick(deps(c, fake.client))
+    expect(fake.batches).toHaveLength(0)
+    for (const u of users) {
+      const [row] = await db`SELECT status, reason FROM push_sends
+        WHERE user_id = ${u} AND episode_date = '2026-11-20' AND step = 2`
+      expect(row).toEqual({ status: 'skipped', reason: 'daily_cap' })
+    }
+  })
+
+  /** Dieta ativa com refeições por dia da semana (1 = segunda … 7 = domingo). */
+  async function activeDiet(
+    user: string,
+    days: Record<number, [string, string, string, number][]>,
+    createdAt = '2026-11-01T12:00:00Z',
+  ) {
+    const [diet] = await db`INSERT INTO diets(user_id, name, tdee_calories, target_calories,
+      target_protein_g, target_carbs_g, target_fat_g, status, created_at)
+      VALUES (${user}, 'Plano', 2000, 1800, 120, 200, 60, 'active', ${createdAt}) RETURNING id`
+    for (const [dayNumber, meals] of Object.entries(days)) {
+      const [day] = await db`INSERT INTO diet_days(diet_id, day_number, day_name)
+        VALUES (${diet.id}, ${Number(dayNumber)}, 'Dia') RETURNING id`
+      let order = 0
+      for (const [mealType, name, time, kcal] of meals)
+        await db`INSERT INTO diet_meals(diet_day_id, meal_type, name, time_suggestion, total_calories, sort_order)
+          VALUES (${day.id}, ${mealType}, ${name}, ${time}, ${kcal}, ${order++})`
+    }
+  }
+
+  it('plano pelo banco: dia 1 no almoço e dia 3 no jantar do dia da semana local, da dieta ativa mais nova', async () => {
+    const user = await stalledUser('2026-11-20')
+    await db`INSERT INTO push_enrollments(user_id, episode_date, enrolled_day) VALUES (${user}, '2026-11-20', 0)`
+    // Dieta antiga (ainda marcada ativa) com outros horários: não vale.
+    await activeDiet(
+      user,
+      { 6: [['lunch', 'Almoço', '13:00', 700]], 1: [['dinner', 'Janta velha', '18:00', 400]] },
+      '2026-10-01T12:00:00Z',
+    )
+    // 21/11 é sábado (6), 23/11 é segunda (1).
+    await activeDiet(user, {
+      6: [['lunch', 'Almoço', '12:00', 650]],
+      1: [
+        ['lunch', 'Almoço', '12:00', 650],
+        ['dinner', 'Jantar', '19:30', 520],
+      ],
+    })
+    const fake = fakeClient()
+    const c = clock('2026-11-21T15:15:00Z') // 12h15 SP
+    await runReengagementTick(deps(c, fake.client))
+    c.set('2026-11-23T22:45:00Z') // 19h45 SP
+    await runReengagementTick(deps(c, fake.client))
+    const msgs = fake.messages()
+    expect(msgs.map((m) => m.data.step)).toEqual([1, 3])
+    expect(msgs[1].data.deep_link).toBe('diet_today')
+    expect(msgs[1].body).toContain('Jantar')
+    expect(msgs[1].body).toContain('520')
+  })
+
+  it('plano pelo banco: sem refeições no dia da semana de hoje, o dia 3 não sai', async () => {
+    const user = await stalledUser('2026-11-20')
+    await db`INSERT INTO push_enrollments(user_id, episode_date, enrolled_day) VALUES (${user}, '2026-11-20', 0)`
+    await activeDiet(user, { 2: [['dinner', 'Jantar', '19:30', 520]] }) // só terça
+    const fake = fakeClient()
+    const c = clock('2026-11-23T03:00:00Z')
+    await ticks(c, fake.client, '2026-11-23T03:00:00Z', '2026-11-24T02:45:00Z')
+    expect(fake.messages()).toHaveLength(0)
+  })
+
+  it('silêncio noturno rechecado na hora do envio (depois do jitter)', async () => {
+    const user = await stalledUser('2026-11-20')
+    await db`INSERT INTO push_enrollments(user_id, episode_date, enrolled_day) VALUES (${user}, '2026-11-20', 0)`
+    await activeDiet(user, { 1: [['dinner', 'Jantar', '20:45', 520]] })
+    const fake = fakeClient()
+    // Avaliado às 20h55 SP; quando chega a hora de enviar, já são 21h06.
+    let calls = 0
+    const now = () => new Date(calls++ === 0 ? '2026-11-23T23:55:00Z' : '2026-11-24T00:06:00Z')
+    await runReengagementTick(deps(clock('2026-11-23T23:55:00Z'), fake.client, {}, { now }))
+    expect(fake.batches).toHaveLength(0)
+    expect((await sends())[0]).toMatchObject({ step: 3, status: 'skipped', reason: 'quiet_hours' })
+  })
+
   describe('recibos (A5)', () => {
     async function sentWithTickets(
       user: string,

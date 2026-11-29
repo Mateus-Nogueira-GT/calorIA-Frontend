@@ -8,9 +8,11 @@ import {
   type ReengagementSend,
   type ReengagementState,
   type SkipReason,
+  allowed,
   nextReengagementStep,
 } from './reengagement.engine.js'
 import { stableHash } from './reengagement.messages.js'
+import { localParts } from './zoned-time.js'
 
 /**
  * Tick do reengajamento (spec 2026-11-29 §8.2), a cada 15 min:
@@ -396,6 +398,8 @@ async function sendGroup(
     const r = fresh.get(c.state.userId)
     let reason: SkipReason | null = null
     if (!r || !r.reminders || r.last !== c.state.lastRegistro) reason = 'became_active'
+    // O jitter pode empurrar um alvo de 20h5x para depois das 21h.
+    else if (!allowed(localParts(now(), c.state.timezone).minutes, rules)) reason = 'quiet_hours'
     else if (
       r.last_seen &&
       now().getTime() - new Date(r.last_seen).getTime() < rules.recentlyOpenHours * 3_600_000
