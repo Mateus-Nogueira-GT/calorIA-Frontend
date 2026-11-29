@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Linking, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, Linking, Platform, StyleSheet, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { WelcomeScreen } from '@features/auth/screens/WelcomeScreen';
@@ -19,6 +19,8 @@ import { useAuthStore } from '@features/auth/store';
 import { useCoachStore } from '@features/coach/store';
 import { dietService } from '@shared/services/diet.service';
 import { isProfileComplete, profileService } from '@shared/services/profile.service';
+import { pushService } from '@shared/services/push.service';
+import { PushPermissionSheet } from '@shared/components/PushPermissionSheet';
 import type { LinkingOptions } from '@react-navigation/native';
 import type { AuthStackParamList, RootStackParamList } from './types';
 
@@ -143,6 +145,7 @@ export function RootNavigator(): React.JSX.Element {
     return () => listener.remove();
   }, [inviteHydrated]);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const currentUserId = useAuthStore((state) => state.user?.id ?? null);
   const hasHydrated = useAuthStore((state) => state.hasHydrated);
   const profileComplete = useAuthStore((state) => state.profileComplete);
   const setProfileComplete = useAuthStore((state) => state.setProfileComplete);
@@ -191,6 +194,27 @@ export function RootNavigator(): React.JSX.Element {
       if (job) void useCoachStore.getState().resumeDietJob(job);
     })();
   }, [hasHydrated, isAuthenticated]);
+
+  // Push (B3): sincroniza token se o usuário JÁ concedeu permissão (nunca pede
+  // permissão na abertura) e envia /push/devices/seen ao voltar para primeiro plano.
+  useEffect(() => {
+    if (!showAuthenticatedApp || !currentUserId) {
+      pushService.dismissPermissionPrompt();
+      return;
+    }
+    pushService.registerCurrentDevice().catch(() => {});
+    let lastState = AppState.currentState;
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      const wasBackground = lastState === 'background' || lastState === 'inactive';
+      lastState = nextState;
+      if (wasBackground && nextState === 'active') {
+        pushService.reportForegroundSeen().catch(() => {});
+      }
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, [showAuthenticatedApp, currentUserId]);
 
   // Espera o persist reidratar a sessão antes de decidir a navegação —
   // senão o usuário logado vê a tela de login piscar a cada abertura.
@@ -278,6 +302,7 @@ export function RootNavigator(): React.JSX.Element {
       ) : (
         <AuthNavigator startAtProfileSetup={isAuthenticated && profileComplete === false} />
       )}
+      {showAuthenticatedApp ? <PushPermissionSheet /> : null}
     </NavigationContainer>
   );
 }

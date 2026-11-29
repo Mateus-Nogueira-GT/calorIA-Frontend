@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { foodLogService } from '@shared/services/food-log.service';
 import { authService } from '@shared/services/auth.service';
 import { profileService } from '@shared/services/profile.service';
+import { pushService } from '@shared/services/push.service';
 import { useAuthStore } from '@features/auth/store';
 import { dateToString } from '@shared/utils/date';
 
@@ -79,6 +80,7 @@ export function useProfile() {
 
   const handleLogout = useCallback(async () => {
     try {
+      await pushService.unregisterOnLogout().catch(() => {});
       await authService.logout();
     } finally {
       clearToken();
