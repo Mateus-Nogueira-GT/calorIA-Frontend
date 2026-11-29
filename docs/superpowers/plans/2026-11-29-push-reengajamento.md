@@ -97,7 +97,7 @@ Tarefa 0 (contrato + fixtures) ──┬──► Frente A: backend   (fix/push-
 - [x] Commit.
 
 ### A4. Tick, disjuntor, revalidação e envio
-- [ ] Testes de integração com Postgres e um client Expo falso:
+- [x] Testes de integração com Postgres e um client Expo falso:
   - **Lançamento:** uma base com usuários espalhados entre os dias 1 e 40. No primeiro tick com o envio ligado, nenhum usuário recebe mais de 1 push. Todos os parados há mais de 1 dia só recebem passos futuros (R2). Um segundo tick na mesma janela não envia nada.
   - **Retomada:** com o agendador "parado" por 2 dias e religado, nenhum passo perdido é enviado (R1).
   - **R4:** um registro feito entre o cálculo e o envio resulta em `became_active`, sem envio.
@@ -107,15 +107,15 @@ Tarefa 0 (contrato + fixtures) ──┬──► Frente A: backend   (fix/push-
   - **Flags:** com a flag desligada, nada acontece. A allowlist restringe quem recebe.
   - **Falha do client:** uma falha vira `failed` sem derrubar o lote.
   - **Jitter:** o envio é espalhado em até 5 min. Testar com um relógio controlado.
-- [ ] Implementar o `reengagement.service.ts`, o `push.client.ts` (Expo Push API, timeout e lotes de 100) e o endpoint `/internal/push/reengagement/tick`, protegido por `CRON_SECRET`.
-- [ ] Variáveis de ambiente novas, documentadas em `.env.example`:
+- [x] Implementar o `reengagement.service.ts`, o `push.client.ts` (Expo Push API, timeout e lotes de 100) e o endpoint `/internal/push/reengagement/tick`, protegido por `CRON_SECRET`.
+- [x] Variáveis de ambiente novas, documentadas em `.env.example`:
   - `PUSH_REENGAGEMENT_ENABLED`;
   - `PUSH_REENGAGEMENT_DRY_RUN`;
   - `PUSH_REENGAGEMENT_ALLOWLIST`;
   - `PUSH_TICK_MAX_SENDS`;
   - `CRON_SECRET`;
   - `EXPO_ACCESS_TOKEN`, opcional.
-- [ ] Commit.
+- [x] Commit.
 
 ### A5. Recibos e agendamento
 - [ ] Testes:

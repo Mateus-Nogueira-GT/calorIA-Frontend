@@ -27,6 +27,7 @@ import feedRoutes from './modules/feed/feed.routes.js'
 import foodLogRoutes from './modules/food-log/food-log.routes.js'
 import friendsRoutes from './modules/friends/friends.routes.js'
 import notificationsRoutes from './modules/notifications/notifications.routes.js'
+import internalPushRoutes from './modules/push/internal-push.routes.js'
 import pushRoutes from './modules/push/push.routes.js'
 import scannerRoutes from './modules/scanner/scanner.routes.js'
 import asaasWebhookRoutes from './modules/subscriptions/asaas-webhook.routes.js'
@@ -299,6 +300,8 @@ export async function buildApp() {
   await app.register(notificationsRoutes, { prefix: '/notifications' })
   await app.register(weightRoutes, { prefix: '/weight' })
   await app.register(pushRoutes, { prefix: '/push' })
+  // Agendador (Vercel Schedules): Bearer CRON_SECRET; sem segredo, sempre 401.
+  await app.register(internalPushRoutes, { prefix: '/internal/push' })
   // Assinatura (Asaas): 404 com SUBSCRIPTIONS_ENABLED=false. O webhook não usa JWT.
   await app.register(subscriptionsRoutes, { prefix: '/subscriptions' })
   await app.register(asaasWebhookRoutes, { prefix: '/webhooks/asaas' })
