@@ -31,12 +31,16 @@ async function build(cronSecret: string | undefined) {
         cancelled: 0,
       }
     },
+    receipts: async () => {
+      calls.push('receipts')
+      return { checked: 0, disabled: 0 }
+    },
   })
   await app.ready()
   return { app, calls }
 }
 
-const routes = ['/internal/push/reengagement/tick']
+const routes = ['/internal/push/reengagement/tick', '/internal/push/receipts']
 
 describe('rotas internas do push (CRON_SECRET)', () => {
   it('com o segredo certo, roda o serviço', async () => {
@@ -49,7 +53,7 @@ describe('rotas internas do push (CRON_SECRET)', () => {
       })
       expect(res.statusCode).toBe(200)
     }
-    expect(calls).toEqual(['tick'])
+    expect(calls).toEqual(['tick', 'receipts'])
     const res = await app.inject({
       method: 'POST',
       url: routes[0],

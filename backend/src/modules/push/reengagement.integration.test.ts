@@ -9,7 +9,12 @@ import {
 } from '../../shared/testing/push-schema.js'
 import type { ExpoMessage, ExpoTicket, PushClient } from './push.client.js'
 import { REENGAGEMENT_RULES } from './reengagement.engine.js'
-import { type TickConfig, type TickDeps, runReengagementTick } from './reengagement.service.js'
+import {
+  type TickConfig,
+  type TickDeps,
+  processPushReceipts,
+  runReengagementTick,
+} from './reengagement.service.js'
 import { addDays } from './zoned-time.js'
 
 /**
@@ -429,5 +434,101 @@ import { addDays } from './zoned-time.js'
     const c = clock('2026-11-22T22:15:00Z')
     await runReengagementTick(deps(c, fake.client))
     expect(fake.messages().map((m) => m.data.step)).toEqual([2])
+  })
+
+  describe('recibos (A5)', () => {
+    async function sentWithTickets(
+      user: string,
+      step: number,
+      sentAt: string,
+      tickets: { id: string; token: string }[],
+    ) {
+      await db`INSERT INTO push_sends(user_id, kind, episode_date, step, status, sent_at, ticket_ids)
+        VALUES (${user}, 'reengagement', '2026-11-20', ${step}, 'sent', ${sentAt}, ${db.json(tickets)})`
+    }
+
+    it('DeviceNotRegistered desliga o aparelho; outros erros são ignorados; não consulta de novo', async () => {
+      const user = await stalledUser('2026-11-20')
+      const token = `ExponentPushToken[${user}]`
+      await db`INSERT INTO push_devices(user_id, expo_token, platform) VALUES (${user}, 'ExpoPushToken[big]', 'android')`
+      await sentWithTickets(user, 1, '2026-11-22T15:45:00Z', [
+        { id: 'r-gone', token },
+        { id: 'r-big', token: 'ExpoPushToken[big]' },
+      ])
+      await sentWithTickets(user, 2, '2026-11-22T22:15:00Z', [{ id: 'r-ok', token }])
+      const asked: string[][] = []
+      const client: PushClient = {
+        send: async () => [],
+        getReceipts: async (ids) => {
+          asked.push(ids)
+          const all: Record<
+            string,
+            { status: 'ok' } | { status: 'error'; details: { error: string } }
+          > = {
+            'r-gone': { status: 'error', details: { error: 'DeviceNotRegistered' } },
+            'r-big': { status: 'error', details: { error: 'MessageTooBig' } },
+            'r-ok': { status: 'ok' },
+          }
+          return Object.fromEntries(ids.filter((id) => all[id]).map((id) => [id, all[id]]))
+        },
+      }
+      const now = () => new Date('2026-11-22T23:00:00Z')
+      const result = await processPushReceipts({ db, log: silent, client, now })
+      expect(asked.flat().sort()).toEqual(['r-big', 'r-gone', 'r-ok'])
+      expect(result).toEqual({ checked: 2, disabled: 1 })
+      const devices = await db`SELECT expo_token, disabled_at FROM push_devices ORDER BY expo_token`
+      expect(devices.find((d) => d.expo_token === token)?.disabled_at).toBeInstanceOf(Date)
+      expect(devices.find((d) => d.expo_token === 'ExpoPushToken[big]')?.disabled_at).toBeNull()
+
+      asked.length = 0
+      await processPushReceipts({ db, log: silent, client, now })
+      expect(asked).toEqual([])
+    })
+
+    it('envio com menos de 15 min ou mais de 24 h fica de fora; recibo ainda ausente fica para depois', async () => {
+      const user = await stalledUser('2026-11-20')
+      const token = `ExponentPushToken[${user}]`
+      await sentWithTickets(user, 1, '2026-11-22T22:50:00Z', [{ id: 'r-new', token }])
+      await sentWithTickets(user, 2, '2026-11-20T12:00:00Z', [{ id: 'r-old', token }])
+      await sentWithTickets(user, 3, '2026-11-22T20:00:00Z', [{ id: 'r-pending', token }])
+      const asked: string[] = []
+      const client: PushClient = {
+        send: async () => [],
+        getReceipts: async (ids) => {
+          asked.push(...ids)
+          return {}
+        },
+      }
+      const now = () => new Date('2026-11-22T23:00:00Z')
+      expect(await processPushReceipts({ db, log: silent, client, now })).toEqual({
+        checked: 0,
+        disabled: 0,
+      })
+      expect(asked).toEqual(['r-pending'])
+      const [row] = await db`SELECT receipts_checked_at FROM push_sends WHERE step = 3`
+      expect(row.receipts_checked_at).toBeNull()
+    })
+
+    it('falha do Expo nos recibos não marca nada e não lança', async () => {
+      const user = await stalledUser('2026-11-20')
+      await sentWithTickets(user, 1, '2026-11-22T20:00:00Z', [
+        { id: 'r1', token: `ExponentPushToken[${user}]` },
+      ])
+      const client: PushClient = {
+        send: async () => [],
+        getReceipts: async () => {
+          throw new Error('fora do ar')
+        },
+      }
+      const result = await processPushReceipts({
+        db,
+        log: silent,
+        client,
+        now: () => new Date('2026-11-22T23:00:00Z'),
+      })
+      expect(result).toEqual({ checked: 0, disabled: 0 })
+      const [row] = await db`SELECT receipts_checked_at FROM push_sends`
+      expect(row.receipts_checked_at).toBeNull()
+    })
   })
 })

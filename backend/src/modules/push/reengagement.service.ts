@@ -468,3 +468,61 @@ async function sendGroup(
     }
   }
 }
+
+export interface ReceiptsDeps {
+  db: postgres.Sql
+  log: TickLogger
+  client: PushClient
+  now?: () => Date
+}
+
+/**
+ * Recibos do Expo (a cada hora): `DeviceNotRegistered` preenche disabled_at no
+ * aparelho do ticket; os outros erros são ignorados. O Expo guarda recibos por
+ * 24 h e eles aparecem ~15 min depois do envio. Envio com todos os recibos
+ * lidos ganha receipts_checked_at e não é consultado de novo.
+ */
+export async function processPushReceipts(
+  deps: ReceiptsDeps,
+): Promise<{ checked: number; disabled: number }> {
+  const { db, log, client } = deps
+  const now = (deps.now ?? (() => new Date()))()
+  const rows = await db<{ id: string; ticket_ids: { id: string; token: string }[] }[]>`
+    SELECT id, ticket_ids FROM push_sends
+    WHERE status = 'sent' AND receipts_checked_at IS NULL
+      AND sent_at <= ${now}::timestamptz - interval '15 minutes'
+      AND sent_at > ${now}::timestamptz - interval '24 hours'
+    ORDER BY sent_at
+    LIMIT 5000
+  `
+  const tokenOf = new Map<string, string>()
+  for (const r of rows) for (const t of r.ticket_ids) tokenOf.set(t.id, t.token)
+  if (tokenOf.size === 0) return { checked: 0, disabled: 0 }
+
+  let receipts: Awaited<ReturnType<PushClient['getReceipts']>>
+  try {
+    receipts = await client.getReceipts([...tokenOf.keys()])
+  } catch (err) {
+    log.warn({ err }, 'push: falha ao ler recibos do Expo')
+    return { checked: 0, disabled: 0 }
+  }
+
+  const gone = [...tokenOf.entries()]
+    .filter(([id]) => {
+      const r = receipts[id]
+      return r?.status === 'error' && r.details?.error === 'DeviceNotRegistered'
+    })
+    .map(([, token]) => token)
+  const disabled = gone.length
+    ? (
+        await db`UPDATE push_devices SET disabled_at = ${now}
+          WHERE expo_token = ANY(${gone}) AND disabled_at IS NULL RETURNING id`
+      ).length
+    : 0
+
+  const done = rows.filter((r) => r.ticket_ids.every((t) => receipts[t.id] !== undefined))
+  if (done.length > 0)
+    await db`UPDATE push_sends SET receipts_checked_at = ${now}
+      WHERE id = ANY(${done.map((r) => r.id)}::uuid[])`
+  return { checked: done.length, disabled }
+}

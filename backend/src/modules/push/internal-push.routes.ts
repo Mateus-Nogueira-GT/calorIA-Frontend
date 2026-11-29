@@ -3,7 +3,11 @@ import type { FastifyInstance } from 'fastify'
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { env } from '../../shared/env.js'
 import { createExpoPushClient } from './push.client.js'
-import { type TickResult, runReengagementTick } from './reengagement.service.js'
+import {
+  type TickResult,
+  processPushReceipts,
+  runReengagementTick,
+} from './reengagement.service.js'
 
 /**
  * Endpoints chamados pelo Vercel Schedules (vercel.json → `schedules`, alvo
@@ -24,13 +28,20 @@ export function cronAuthorized(header: string | undefined, secret: string | unde
 export interface InternalPushOptions {
   cronSecret?: string
   tick?: (fastify: FastifyInstance) => Promise<TickResult>
+  receipts?: (fastify: FastifyInstance) => Promise<{ checked: number; disabled: number }>
+}
+
+const expoClient = () => createExpoPushClient({ accessToken: env.EXPO_ACCESS_TOKEN })
+
+export function defaultReceipts(fastify: FastifyInstance) {
+  return processPushReceipts({ db: fastify.db, log: fastify.log, client: expoClient() })
 }
 
 export function defaultTick(fastify: FastifyInstance): Promise<TickResult> {
   return runReengagementTick({
     db: fastify.db,
     log: fastify.log,
-    client: createExpoPushClient({ accessToken: env.EXPO_ACCESS_TOKEN }),
+    client: expoClient(),
     config: {
       enabled: env.PUSH_REENGAGEMENT_ENABLED,
       dryRun: env.PUSH_REENGAGEMENT_DRY_RUN,
@@ -43,6 +54,7 @@ export function defaultTick(fastify: FastifyInstance): Promise<TickResult> {
 const internalPushRoutes: FastifyPluginAsyncZod<InternalPushOptions> = async (fastify, opts) => {
   const cronSecret = 'cronSecret' in opts ? opts.cronSecret : env.CRON_SECRET
   const tick = opts.tick ?? defaultTick
+  const receipts = opts.receipts ?? defaultReceipts
 
   // O agendador pode mandar POST com content-type JSON e corpo vazio.
   fastify.removeContentTypeParser('application/json')
@@ -60,6 +72,7 @@ const internalPushRoutes: FastifyPluginAsyncZod<InternalPushOptions> = async (fa
   })
 
   fastify.post('/reengagement/tick', { schema: { hide: true } }, async () => tick(fastify))
+  fastify.post('/receipts', { schema: { hide: true } }, async () => receipts(fastify))
 }
 
 export default internalPushRoutes

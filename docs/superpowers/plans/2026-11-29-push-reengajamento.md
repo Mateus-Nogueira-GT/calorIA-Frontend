@@ -118,11 +118,11 @@ Tarefa 0 (contrato + fixtures) ──┬──► Frente A: backend   (fix/push-
 - [x] Commit.
 
 ### A5. Recibos e agendamento
-- [ ] Testes:
+- [x] Testes:
   - `DeviceNotRegistered` preenche `disabled_at` e os outros erros são ignorados;
   - o endpoint de recibos é protegido.
-- [ ] Configurar `schedules` em `vercel.json`: o tick a cada 15 min e os recibos a cada hora, só em produção. Conferir a sintaxe com a skill `vercel:vercel-schedules`.
-- [ ] Commit.
+- [x] Configurar `schedules` em `vercel.json`: o tick a cada 15 min e os recibos a cada hora, só em produção. Conferir a sintaxe com a skill `vercel:vercel-schedules`.
+- [x] Commit.
 - [ ] Rodar typecheck, a suíte completa e todas as integrações.
 
 ---
