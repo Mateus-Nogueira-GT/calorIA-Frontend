@@ -1,158 +1,192 @@
-# Push de reengajamento: plano de implementação
+# Push de reengajamento: plano em duas frentes paralelas
 
-> **Para agentes:** use a sub-skill superpowers:subagent-driven-development (ou superpowers:executing-plans) e siga tarefa por tarefa. Os checkboxes marcam o andamento.
+> **Para agentes:** use a sub-skill superpowers:subagent-driven-development e vá tarefa por tarefa, marcando os checkboxes. As frentes **A (backend)** e **B (app)** rodam em paralelo, cada uma no seu worktree e na sua branch. As duas só dependem da Tarefa 0.
 
-**Spec:** [2026-11-29-push-reengajamento.md](../specs/2026-11-29-push-reengajamento.md)
-**Objetivo:** criar a infraestrutura de push (token por aparelho e envio pelo Expo) e o motor de reengajamento por dias parados, seguindo a cadência 1/2/3/5/7/14/30 da spec. O envio sai em dry-run, atrás de flag.
-**Stack:**
-- **Backend:** Fastify, Zod, postgres.js, Vitest e Expo Push API (`fetch`; o `expo-server-sdk` é opcional).
-- **App:** React Native/Expo 56, `expo-notifications` e Jest.
-- **Agendamento:** Vercel Schedules.
+**Spec:** [2026-11-29-push-reengajamento.md](../specs/2026-11-29-push-reengajamento.md), revisão 2.
+
+**Objetivo:** montar a infraestrutura de push e o motor de reengajamento da cadência 1/2/3/5/7/14/30, com as regras contra flood R1–R8. O envio sai em dry-run e atrás de flag.
+
+## Como as frentes se encaixam
+
+```
+Tarefa 0 (contrato + fixtures) ──┬──► Frente A: backend   (fix/push-backend, ../calorIA-push-backend)
+                                 └──► Frente B: app       (fix/push-app,     ../calorIA-push-app)
+                                            │
+                     Integração I (merge das duas + teste de ponta a ponta)
+                                            │
+                     Fase D: credenciais, builds de loja, dry-run, rollout (com o usuário)
+```
+
+- **O que cada frente toca:**
+  - a Frente A mexe só em `backend/` e em `vercel.json`;
+  - a Frente B mexe só em `app/`.
+- **Contrato:** é o único arquivo compartilhado, `docs/superpowers/specs/fixtures/push-contract/*.json`, e fica congelado depois da Tarefa 0. Se uma frente precisar mudar o contrato, ela para, abre a mudança nesta spec e avisa a outra frente.
+- **Desenvolvimento do app sem o backend:** a Frente B trabalha contra mocks montados a partir dos fixtures, então não depende do backend estar pronto.
 
 ## Restrições globais
 
 - **TDD em toda tarefa:** primeiro o teste que falha, depois a correção.
-- **Banco:**
-  - migrations novas só a partir da `034_*`, sem editar as antigas;
-  - testes de Postgres só em banco local descartável.
-- **Produção:** nenhuma chamada real ao Expo, à Apple ou ao Google nos testes. O envio é injetado, com um client fake.
-- **Flags:** `PUSH_REENGAGEMENT_ENABLED=false` e `PUSH_REENGAGEMENT_DRY_RUN=true` por padrão. Sem elas configuradas, o comportamento em produção é idêntico ao de hoje.
-- **Nativo e OTA:**
-  - a parte de app que depende de `expo-notifications` muda o fingerprint e só chega por build de loja;
-  - o resto do app (Perfil, meta de peso) pode sair por OTA antes.
-- **Git:** staging só com caminhos explícitos e um commit por tarefa.
+- **Migrations:** começam em `034_*`. Não editar migrations antigas.
+- **Postgres nos testes:** só local e descartável.
+- **Serviços externos:** nenhuma chamada real ao Expo, à Apple ou ao Google nos testes.
+- **Flags com padrão seguro:**
+  - `PUSH_REENGAGEMENT_ENABLED=false`;
+  - `PUSH_REENGAGEMENT_DRY_RUN=true`;
+  - sem essas flags configuradas, produção se comporta igual a hoje.
+- **Git:** staging só com caminhos explícitos, um commit por tarefa e nada de push sem pedido.
 
-## Fase A: Backend (pode ir para produção sem o app novo)
+---
 
-### Task A1: migrations 034 e 035
-- **Arquivos:** `backend/supabase/migrations/034_push_devices.sql` e `035_push_reengagement.sql`.
-- **Teste:** criar `backend/src/modules/push/push.integration.test.ts`, com o harness `PUSH_TEST_DATABASE_URL` e guarda `push_test`. Ele aplica as migrations base (001, 003, 006, 011, 022) e as novas.
+## Tarefa 0: contrato e fixtures (antes das frentes)
+
+- [ ] Criar `docs/superpowers/specs/fixtures/push-contract/` com os JSONs abaixo:
+  - `device-register.request.json`, que é válido;
+  - `device-register.invalid-token.json`, que deve dar 422;
+  - `device-seen.request.json`;
+  - `opened.request.json`;
+  - `profile.patch.json`, com `target_weight_kg`, `push_reminders_enabled` e `push_show_numbers`;
+  - `profile.response.json`;
+  - `notification-payloads.json`, com um payload por passo (1, 2, 3, 5, 7, 14 e 30) mais um `kind` e um `deep_link` desconhecidos.
+- [ ] Commit `docs(push): contrato e fixtures`.
+- [ ] Criar as duas branches e os dois worktrees a partir desse commit.
+
+---
+
+## Frente A: backend (`fix/push-backend`)
+
+### A1. Migrations 034 e 035 e a função `user_last_registro`
+- [ ] Criar o harness `backend/src/modules/push/push.integration.test.ts`:
+  - variável `PUSH_TEST_DATABASE_URL`, com guarda `push_test`;
+  - aplica 001, 003, 006, 011, 022, 033 e as novas migrations.
 - [ ] Testes que falham:
-  - exclusão do usuário em cascata, cobrindo `push_devices` e `push_sends`;
-  - `UNIQUE(expo_token)`;
-  - `UNIQUE(user_id, episode_date, step)`;
-  - CHECK de `target_weight_kg`.
-- [ ] Escrever as migrations: idempotentes, com RLS ligada e sem policies (só o backend acessa).
-- [ ] Criar a função `user_last_registro(uuid)`, que devolve uma `date` com o maior valor entre:
-  - `meals.meal_date`;
-  - a data local de `diet_meals.completed_at`;
-  - a data local de `weight_entries.created_at`.
-
-  Ela recebe o fuso como parâmetro. Testar com dados nos três lugares.
-- [ ] Commit `feat(push): tabelas de aparelhos e envios de reengajamento`.
-
-### Task A2: rotas de aparelho
-- **Arquivos:** `backend/src/modules/push/push.routes.ts`, `push.service.ts`, `push.schemas.ts` e o registro em `server.ts`.
-- [ ] Testes de rota:
-  - `POST /push/devices` faz upsert e reatribui um token que estava com outro usuário;
-  - token inválido (não `ExponentPushToken[...]`) recebe 422;
-  - `DELETE` só remove o token do próprio usuário;
-  - `POST /push/opened` grava `opened_at` só em envio do próprio usuário;
-  - sem bearer, 401.
-- [ ] Implementar, com rate limit por conta (já existe).
+  - cascata de `push_devices`, `push_enrollments` e `push_sends` na exclusão da conta, rodando como `supabase_auth_admin` (lição da 033);
+  - os `UNIQUE`s;
+  - os CHECKs;
+  - `user_last_registro` com dados em `meals`, em `diet_meals` e em `weight_entries`, e com fusos diferentes.
+- [ ] Escrever as migrations: idempotentes e com RLS fechada. Qualquer trigger nova precisa ser `SECURITY DEFINER`, com `search_path` fixo.
 - [ ] Commit.
 
-### Task A3: motor de elegibilidade (função pura)
-- **Arquivos:** `backend/src/modules/push/reengagement.ts` e `reengagement.test.ts`.
-- **Interface:** `nextReengagementStep(state: ReengagementState, nowUtc: Date): { step, title, body, deepLink } | { skip: reason }`.
-- [ ] Tabela de testes cobrindo cada linha da cadência e cada condição:
-  - dia 1 com almoço do plano às 12:15, sem plano (12h30) e para quem não registra com frequência (skip);
-  - dia 2 com sequência 6 e com sequência 2 (skip);
-  - dia 3 com plano (próxima refeição, preferindo o jantar, e horário antes das 8h ignorado) e sem plano (skip);
-  - dia 5 com meta, sem meta (skip), meta atingida, objetivo incoerente (skip) e `show_numbers` desligado;
-  - dia 7 num domingo, dia 7 numa quarta (espera o domingo) e domingo depois do dia 13 (pula);
-  - dias 14 e 30; dia 31 ou mais, silêncio;
-  - passo já enviado no episódio (skip);
-  - dois passos no mesmo dia (sai só o mais tardio);
+### A2. Rotas de aparelho, abertura e perfil
+- [ ] Testes de contrato que leem os fixtures da Tarefa 0:
+  - `POST /push/devices` faz upsert e reatribui o token para outra conta;
+  - token malformado devolve 422 `INVALID_PUSH_TOKEN`;
+  - `seen` atualiza `last_seen_at` e `timezone`;
+  - `DELETE` é idempotente e só afeta o próprio usuário;
+  - `opened` só aceita um `send_id` do próprio usuário;
+  - `PATCH` e `GET /users/me` com os campos novos;
+  - sem bearer, a resposta é 401.
+- [ ] Implementar `push.routes.ts`, `push.service.ts` e `push.schemas.ts`, e os campos novos em `users`.
+- [ ] Commit.
+
+### A3. Motor puro `nextReengagementStep`
+- [ ] Tabela de testes da cadência:
+  - cada linha da spec §2, com as condições de §3;
+  - variações de fuso;
+  - janela de 15 minutos;
   - silêncio noturno;
-  - janela de 15 min (fora dela, skip);
-  - fusos `America/Sao_Paulo`, `America/Manaus` e `Europe/Lisbon`;
-  - preferência desligada;
-  - conta sem nenhum registro.
-- [ ] Implementar com os modelos de texto e as variações da spec §5. As constantes (4 de 7, 21h–8h, janela) ficam num único objeto.
+  - domingo do dia 7;
+  - meta atingida;
+  - `show_numbers` desligado.
+- [ ] Tabela de testes **anti-flood**, um caso por regra:
+  - **R1:** um tick fora da janela devolve nada. Um passo de ontem não enviado não sai hoje.
+  - **R2:** ponto de entrada no dia 10 → os dias 1–7 viram `enrolled_mid_episode` e nada sai antes do dia 14. Ponto de entrada no dia 3 antes das 19h → o dia 3 **não** sai, porque é igual ao dia de entrada; o próximo passo é o dia 5.
+  - **R3:** dois passos no mesmo dia → sai só o mais tardio e o outro vira `daily_cap`. Um push há 10 h → nenhum envio, por causa das 18 h mínimas.
+  - **R5:** `last_seen_at` há 3 h → `recently_open`, e o passo não é remarcado.
+  - **R6:** passo com `dry_run` → não sai como real.
+- [ ] Implementar. As constantes (4/7, 21h–8h, 15 min, 18 h, 12 h) ficam num único objeto.
 - [ ] Commit.
 
-### Task A4: montagem do estado e tick do agendador
-- **Arquivos:** `backend/src/modules/push/reengagement.service.ts` e `push.client.ts` (Expo Push API, com timeout e lotes de 100).
-- **Endpoint:** `POST /internal/push/reengagement/tick` com `Authorization: Bearer ${CRON_SECRET}`.
-- [ ] Testes de integração (Postgres):
-  - um tick com usuários em cada dia parado gera exatamente os `push_sends` esperados;
-  - dois ticks concorrentes não duplicam (`UNIQUE`);
-  - em dry-run, grava `status='dry_run'` e não chama o client;
-  - com flag desligada, não faz nada;
-  - a allowlist restringe;
-  - um novo registro encerra o episódio e o próximo tick não envia;
-  - uma falha do client grava `failed` sem derrubar o lote.
-- [ ] Implementar a consulta em lote: usuários com token ativo, preferência ligada e último registro entre 1 e 30 dias, paginada.
-- [ ] Adicionar `env`: `PUSH_REENGAGEMENT_ENABLED`, `PUSH_REENGAGEMENT_DRY_RUN`, `PUSH_REENGAGEMENT_ALLOWLIST`, `CRON_SECRET` e `EXPO_ACCESS_TOKEN` (opcional), tudo em `.env.example`.
+### A4. Tick, disjuntor, revalidação e envio
+- [ ] Testes de integração com Postgres e um client Expo falso:
+  - **Lançamento:** uma base com usuários espalhados entre os dias 1 e 40. No primeiro tick com o envio ligado, nenhum usuário recebe mais de 1 push. Todos os parados há mais de 1 dia só recebem passos futuros (R2). Um segundo tick na mesma janela não envia nada.
+  - **Retomada:** com o agendador "parado" por 2 dias e religado, nenhum passo perdido é enviado (R1).
+  - **R4:** um registro feito entre o cálculo e o envio resulta em `became_active`, sem envio.
+  - **R7:** com `PUSH_TICK_MAX_SENDS=2` e 3 elegíveis, zero envios e três `circuit_breaker`.
+  - **R6:** dry-run seguido de envio real não reenvia os passos do episódio.
+  - **Concorrência:** dois ticks concorrentes não duplicam envios.
+  - **Flags:** com a flag desligada, nada acontece. A allowlist restringe quem recebe.
+  - **Falha do client:** uma falha vira `failed` sem derrubar o lote.
+  - **Jitter:** o envio é espalhado em até 5 min. Testar com um relógio controlado.
+- [ ] Implementar o `reengagement.service.ts`, o `push.client.ts` (Expo Push API, timeout e lotes de 100) e o endpoint `/internal/push/reengagement/tick`, protegido por `CRON_SECRET`.
+- [ ] Variáveis de ambiente novas, documentadas em `.env.example`:
+  - `PUSH_REENGAGEMENT_ENABLED`;
+  - `PUSH_REENGAGEMENT_DRY_RUN`;
+  - `PUSH_REENGAGEMENT_ALLOWLIST`;
+  - `PUSH_TICK_MAX_SENDS`;
+  - `CRON_SECRET`;
+  - `EXPO_ACCESS_TOKEN`, opcional.
 - [ ] Commit.
 
-### Task A5: recibos e agendamento
-- [ ] Teste: o job de recibos marca `disabled_at` em `DeviceNotRegistered` e ignora os outros erros.
-- [ ] Endpoint `POST /internal/push/receipts`, também protegido.
-- [ ] Em `vercel.json`, usar `schedules`: o tick a cada 15 min e os recibos a cada hora, só em produção. Conferir a sintaxe com a skill `vercel:vercel-schedules` antes de escrever.
+### A5. Recibos e agendamento
+- [ ] Testes:
+  - `DeviceNotRegistered` preenche `disabled_at` e os outros erros são ignorados;
+  - o endpoint de recibos é protegido.
+- [ ] Configurar `schedules` em `vercel.json`: o tick a cada 15 min e os recibos a cada hora, só em produção. Conferir a sintaxe com a skill `vercel:vercel-schedules`.
 - [ ] Commit.
+- [ ] Rodar typecheck, a suíte completa e todas as integrações.
 
-### Task A6: perfil (meta de peso e preferências)
-- [ ] Testes:
-  - `PATCH /users/me` aceita `target_weight_kg` (20–400, ou null), `push_reminders_enabled` e `push_show_numbers`;
-  - `GET /users/me` devolve esses campos;
-  - o schema continua recusando `is_admin`.
-- [ ] Implementar. Commit.
+---
 
-## Fase B: App sem nativo (sai por OTA)
+## Frente B: app (`fix/push-app`)
 
-### Task B1: meta de peso e tela de notificações no Perfil
-- [ ] Testes:
-  - o campo "Meta de peso" no editar perfil valida (vírgula decimal) e salva;
-  - a tela Perfil › Notificações mostra e salva os dois toggles.
-  - Enquanto `expo-notifications` não existir no build, a tela mostra "Disponível na próxima versão do app" no lugar do status de permissão.
-- [ ] Implementar. Commit.
+### B1. Perfil: meta de peso e tela de notificações (sai por OTA)
+- [ ] Testes, com o mock do `profile.*.json`:
+  - o campo "Meta de peso" aceita vírgula decimal, valida o intervalo de 20 a 400 e salva;
+  - Perfil › Notificações tem os dois toggles e salva.
+  - Sem o módulo nativo de notificações, a tela mostra "Disponível na próxima versão do app" no lugar do status da permissão. Essa detecção acontece em tempo de execução, não em tempo de build.
+- [ ] Implementar e fazer o commit. Esta tarefa pode ser mergeada e publicada por OTA antes do resto.
 
-## Fase C: App com push (build de loja)
+### B2. Base nativa
+- [ ] Rodar `npx expo install expo-notifications`.
+- [ ] iOS: incluir `aps-environment`.
+- [ ] Android: incluir `POST_NOTIFICATIONS`, criar o canal `lembretes` e referenciar o `google-services.json` como secret de arquivo do EAS, sem commitar o arquivo.
+- [ ] Gerar o fingerprint novo e registrar no commit que ele mudou. Commit.
 
-### Task C1: dependência e configuração nativa
-- [ ] `npx expo install expo-notifications`.
-- [ ] iOS: incluir `aps-environment` no `calorIA.entitlements`.
-- [ ] Android: incluir `POST_NOTIFICATIONS` no manifest, configurar o canal `lembretes` e referenciar o `google-services.json` no build EAS como secret de arquivo, sem commit.
-- [ ] Gerar o fingerprint, registrar o valor novo e confirmar que o app sobe nos testes. Commit.
+### B3. Permissão, token, fuso e `seen`
+- [ ] Testes do `push.service.ts`, com os mocks dos fixtures de device:
+  - a folha própria aparece depois do primeiro registro salvo, e depois mais no máximo 2 vezes, a cada 14 dias;
+  - "Sim" abre a permissão do sistema;
+  - com permissão, o app faz `POST /push/devices` com o fuso IANA;
+  - ao voltar para o primeiro plano, chama `POST /push/devices/seen`;
+  - no logout, chama `DELETE`;
+  - na troca de conta, usa a guarda de sessão (`captureSessionOwner`) e não registra o token da conta anterior.
+- [ ] Implementar e fazer o commit.
 
-### Task C2: permissão, token e fuso
-- **Arquivo:** `app/src/shared/services/push.service.ts` e testes.
-- [ ] Testes:
-  - a folha própria aparece depois do primeiro registro salvo (uma vez, mais no máximo duas reapresentações a cada 14 dias);
-  - o "Sim" chama a permissão do sistema;
-  - com permissão, obtém o token e faz `POST /push/devices` com o fuso IANA;
-  - voltar ao primeiro plano com fuso ou token diferente reenvia;
-  - o logout chama `DELETE`;
-  - a troca de conta usa a guarda de sessão (`captureSessionOwner`).
-- [ ] Implementar. Commit.
+### B4. Toque na notificação
+- [ ] Testes, para cada payload de `notification-payloads.json`:
+  - com o app aberto, navega para a rota certa;
+  - com o app fechado, espera a navegação montar e navega;
+  - chama `POST /push/opened` com o `send_id`;
+  - ignora `kind` e `deep_link` desconhecidos.
+- [ ] Implementar e fazer o commit.
+- [ ] Rodar `tsc` e o jest completo.
 
-### Task C3: toque na notificação
-- [ ] Testes:
-  - um payload `{ kind:'reengagement', step, deep_link }` navega para a rota certa, com o app aberto e com o app fechado (espera a navegação montar);
-  - chama `POST /push/opened`;
-  - um payload desconhecido é ignorado.
-- [ ] Implementar. Commit.
+---
 
-## Fase D: Credenciais, build e rollout (com o usuário)
+## Integração I (depois das duas frentes)
 
-- [ ] **Usuário:**
-  - ativar Push Notifications no App ID;
-  - gerar a chave APNs no EAS;
-  - criar o projeto Firebase com FCM;
-  - enviar a chave FCM v1 ao EAS;
-  - subir o `google-services.json` como secret de arquivo do EAS.
+- [ ] Fazer o merge de `fix/push-backend` e `fix/push-app` numa branch de integração.
+- [ ] Rodar as suítes completas e as integrações.
+- [ ] Teste de ponta a ponta local:
+  - backend contra o Postgres local e o app web, ou o simulador com token falso;
+  - registrar um aparelho, simular um usuário parado e rodar o tick em dry-run;
+  - conferir o `push_sends` e o payload gerado contra os fixtures.
+- [ ] Atualizar o runbook `docs/operacao-push.md` com as credenciais, as flags, o rollback (`PUSH_REENGAGEMENT_ENABLED=false`) e as consultas de acompanhamento:
+  - pushes por usuário por dia (precisa ser ≤ 1);
+  - motivos de `skipped`;
+  - abertura por passo.
+
+## Fase D: rollout (com o usuário)
+
+- [ ] **Credenciais, feitas pelo usuário:**
+  - capability Push no App ID e chave APNs no EAS;
+  - Firebase com FCM, chave FCM v1 no EAS e `google-services.json` como secret de arquivo.
 - [ ] Aplicar as migrations 034 e 035 no Supabase.
-- [ ] Deploy do backend com as flags padrão, ou seja, desligado.
-- [ ] Builds de loja (iOS e Android) e envio para revisão. Atualizar `ota-legacy-runtimes.json`.
-- [ ] Com o build publicado:
-  - ligar `PUSH_REENGAGEMENT_ENABLED=true` mantendo `DRY_RUN=true`;
-  - ler `push_sends` por 7 dias (volume por passo, horários e textos).
-- [ ] Ligar o envio real só para a allowlist interna e conferir no aparelho de cada passo, incluindo o toque e o deep link.
-- [ ] Abrir para todos. Acompanhar abertura e retorno em 48 h por passo.
-
-## Fechamento
-
-- [ ] Rodar typecheck, as suítes completas, a integração de push e lint nos arquivos tocados.
-- [ ] Atualizar `docs/qa/pente-fino-deploy.md` (ou um runbook novo, `docs/operacao-push.md`) com as credenciais, as flags, o rollback (`PUSH_REENGAGEMENT_ENABLED=false`) e as consultas de acompanhamento.
+- [ ] Fazer deploy do backend com as flags no padrão, isto é, desligado.
+- [ ] OTA da B1. Builds de loja do iOS e do Android com B2 a B4. Atualizar `ota-legacy-runtimes.json`.
+- [ ] Ligar o dry-run (`ENABLED=true` com `DRY_RUN=true`) e acompanhar por 7 dias. Critérios para seguir:
+  - nenhum usuário com mais de 1 push por dia;
+  - o primeiro tick não teria disparado em massa;
+  - o disjuntor não foi acionado.
+- [ ] Envio real só para a allowlist interna, conferindo no aparelho cada passo, o toque e o deep link.
+- [ ] Abrir para todos e medir.
