@@ -39,7 +39,7 @@ Tarefa 0 (contrato + fixtures) ──┬──► Frente A: backend   (fix/push-
 
 ## Tarefa 0: contrato e fixtures (antes das frentes)
 
-- [ ] Criar `docs/superpowers/specs/fixtures/push-contract/` com os JSONs abaixo:
+- [x] Criar `docs/superpowers/specs/fixtures/push-contract/` com os JSONs abaixo:
   - `device-register.request.json`, que é válido;
   - `device-register.invalid-token.json`, que deve dar 422;
   - `device-seen.request.json`;
@@ -47,7 +47,7 @@ Tarefa 0 (contrato + fixtures) ──┬──► Frente A: backend   (fix/push-
   - `profile.patch.json`, com `target_weight_kg`, `push_reminders_enabled` e `push_show_numbers`;
   - `profile.response.json`;
   - `notification-payloads.json`, com um payload por passo (1, 2, 3, 5, 7, 14 e 30) mais um `kind` e um `deep_link` desconhecidos.
-- [ ] Commit `docs(push): contrato e fixtures`.
+- [x] Commit `docs(push): contrato e fixtures`.
 - [ ] Criar as duas branches e os dois worktrees a partir desse commit.
 
 ---

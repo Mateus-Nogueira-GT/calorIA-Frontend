@@ -1,0 +1,5 @@
+{
+  "request": { "token": "abc", "platform": "android", "timezone": "America/Sao_Paulo", "app_version": "1.0.2" },
+  "status": 422,
+  "response": { "error": "INVALID_PUSH_TOKEN", "message": "Token de notificação inválido." }
+}
