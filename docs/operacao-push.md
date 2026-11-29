@@ -71,10 +71,17 @@ Cada mudança de variável na Vercel só vale depois de um redeploy.
 
 ## Rollback
 
-- **Parar os envios:** `vercel env rm PUSH_REENGAGEMENT_ENABLED production`, depois
-  `printf 'false' | vercel env add PUSH_REENGAGEMENT_ENABLED production`, e redeploy.
-- **Parar o agendador sem deploy:** `vercel schedules disable push-reengagement-tick`.
-  Para voltar, use `vercel schedules enable push-reengagement-tick`.
+Os comandos da Vercel precisam de `$V`, porque a pasta não está vinculada ao projeto:
+
+```bash
+V='--project calor-ia-frontend --scope mateusnnogueira451-8950s-projects'
+```
+
+- **Parar os envios:** `vercel env rm PUSH_REENGAGEMENT_ENABLED production $V`, depois
+  `printf 'false' | vercel env add PUSH_REENGAGEMENT_ENABLED production $V`, e redeploy.
+- **Parar o agendador sem deploy:** `vercel schedules disable push-reengagement-tick $V`.
+  Para voltar, use `vercel schedules enable push-reengagement-tick $V`. O comando
+  `schedules` está em beta na CLI 64.3.1.
 - **Reativar** não recupera passos perdidos: o tick só olha os últimos
   `PUSH_TICK_MAX_LOOKBACK` minutos.
 
@@ -111,7 +118,7 @@ FROM push_devices GROUP BY 1;
 SELECT last_window_end, now() - last_window_end AS atraso FROM push_tick_state;
 ```
 
-Pelo agendador: `vercel schedules executions list push-reengagement-tick --since 1d`.
+Pelo agendador: `vercel schedules executions list push-reengagement-tick --since 1d $V`.
 
 ### Motivos de `skipped` e `failed`
 

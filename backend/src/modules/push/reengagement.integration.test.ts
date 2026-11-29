@@ -21,8 +21,9 @@ import { addDays } from './zoned-time.js'
  * Tick do reengajamento contra PostgreSQL real e um cliente Expo falso (A4).
  * São Paulo = UTC−3. Ticks de 15 em 15 minutos com relógio controlado.
  */
-// Cada teste simula até 24 h de ticks de 15 min: o limite padrão de 5 s estoura em
-// máquina carregada, e o tick que fica rodando contamina o teste seguinte.
+// Cada teste simula até 24 h de ticks de 15 min (~96 ticks) e cada tick lê
+// pg_timezone_names (50–130 ms por leitura): o limite padrão de 5 s estoura, e o
+// tick que fica rodando contamina o teste seguinte. Em produção é 1 tick a cada 15 min.
 vi.setConfig({ testTimeout: 120_000 })
 ;(pushTestUrl ? describe : describe.skip)('reengajamento / tick em PostgreSQL real', () => {
   const db = pushTestDb(8)
