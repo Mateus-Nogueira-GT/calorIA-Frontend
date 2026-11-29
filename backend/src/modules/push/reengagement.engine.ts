@@ -81,7 +81,11 @@ export const REENGAGEMENT_RULES = {
       deepLink: 'dashboard',
     },
   ] as CadenceStep[],
-  /** Agendador: o passo é devido se o alvo cai em [agora − 15 min, agora). */
+  /**
+   * Agendador: o passo é devido se o alvo cai na janela do tick. Padrão (e
+   * primeira execução): [agora − 15 min, agora). O serviço usa a janela
+   * reivindicada no banco, limitada a `maxLookbackMinutes` para trás (R1).
+   */
   windowMinutes: 15,
   /** Silêncio noturno: nada sai entre 21h e 8h locais. */
   quietStart: '21:00',
@@ -270,10 +274,17 @@ function schedule(
   return { entry, date, minutes, vars, message }
 }
 
+/**
+ * `window` é o intervalo [start, end) de alvos que este tick cobre. Sem ele,
+ * [agora − 15 min, agora). O serviço passa a janela reivindicada no banco
+ * (sem buracos com o jitter do agendador). Silêncio noturno, R3 e R5 usam
+ * `nowUtc`, o horário real.
+ */
 export function nextReengagementStep(
   state: ReengagementState,
   nowUtc: Date,
   rules: ReengagementRules = REENGAGEMENT_RULES,
+  window?: { start: Date; end: Date },
 ): ReengagementDecision {
   if (!state.remindersEnabled || state.lastRegistro === null) return NOTHING
   const s = state as ReengagementState & { lastRegistro: string }
@@ -305,10 +316,11 @@ export function nextReengagementStep(
   if (todays.length === 0) return NOTHING
 
   // R1: só o passo cujo alvo cai na janela atual.
-  const windowStart = nowUtc.getTime() - rules.windowMinutes * 60_000
+  const windowStart = window?.start.getTime() ?? nowUtc.getTime() - rules.windowMinutes * 60_000
+  const windowEnd = window?.end.getTime() ?? nowUtc.getTime()
   const due = todays
     .map((x) => ({ ...x, at: zonedToUtc(x.date, x.minutes, tz) }))
-    .filter((x) => x.at.getTime() >= windowStart && x.at.getTime() < nowUtc.getTime())
+    .filter((x) => x.at.getTime() >= windowStart && x.at.getTime() < windowEnd)
   if (due.length === 0) return NOTHING
 
   // R3: dois passos no mesmo dia → sai o mais tardio da cadência.

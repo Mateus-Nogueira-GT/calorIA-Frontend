@@ -27,7 +27,7 @@ import { addDays } from './zoned-time.js'
 
   beforeAll(() => resetPushSchema(db))
   beforeEach(async () => {
-    await db`TRUNCATE push_sends, push_enrollments, push_devices, meals, weight_entries, diets, auth.users CASCADE`
+    await db`TRUNCATE push_tick_state, push_sends, push_enrollments, push_devices, meals, weight_entries, diets, auth.users CASCADE`
   })
   afterAll(async () => {
     await db.end()
@@ -71,7 +71,13 @@ import { addDays } from './zoned-time.js'
     }
   }
 
-  const realSend: TickConfig = { enabled: true, dryRun: false, allowlist: null, maxSends: 500 }
+  const realSend: TickConfig = {
+    enabled: true,
+    dryRun: false,
+    allowlist: null,
+    maxSends: 500,
+    maxLookbackMinutes: 30,
+  }
 
   function deps(
     c: ReturnType<typeof clock>,
@@ -530,6 +536,98 @@ import { addDays } from './zoned-time.js'
     await runReengagementTick(deps(clock('2026-11-23T23:55:00Z'), fake.client, {}, { now }))
     expect(fake.batches).toHaveLength(0)
     expect((await sends())[0]).toMatchObject({ step: 3, status: 'skipped', reason: 'quiet_hours' })
+  })
+
+  describe('janela do tick com o jitter do agendador (Hobby: até 15 min)', () => {
+    const lastEnd = async () => {
+      const [r] = await db`SELECT last_window_end FROM push_tick_state`
+      return (r?.last_window_end as Date | undefined)?.toISOString()
+    }
+
+    it('ticks às 12h16 e 12h44: o passo planejado para 12h20 sai exatamente uma vez', async () => {
+      const user = await stalledUser('2026-11-20')
+      await db`INSERT INTO push_enrollments(user_id, episode_date, enrolled_day) VALUES (${user}, '2026-11-20', 0)`
+      await activeDiet(user, { 6: [['lunch', 'Almoço', '12:20', 650]] }) // 21/11 = sábado
+      const fake = fakeClient()
+      const c = clock('2026-11-21T15:16:00Z') // 12h16 SP
+      await runReengagementTick(deps(c, fake.client))
+      expect(fake.messages()).toHaveLength(0)
+      expect(await lastEnd()).toBe('2026-11-21T15:16:00.000Z')
+      c.set('2026-11-21T15:44:00Z') // 12h44 SP: janela [12h16, 12h44)
+      await runReengagementTick(deps(c, fake.client))
+      c.set('2026-11-21T15:59:00Z')
+      await runReengagementTick(deps(c, fake.client))
+      expect(fake.messages().map((m) => m.data.step)).toEqual([1])
+      expect(await sends()).toEqual([expect.objectContaining({ step: 1, status: 'sent' })])
+    })
+
+    it('primeira execução: janela [agora − 15 min, agora)', async () => {
+      const user = await stalledUser('2026-11-20')
+      await db`INSERT INTO push_enrollments(user_id, episode_date, enrolled_day) VALUES (${user}, '2026-11-20', 0)`
+      const fake = fakeClient()
+      // Alvo do dia 2: 22:00Z. 22:16 → janela [22:01, 22:16): fora.
+      await runReengagementTick(deps(clock('2026-11-22T22:16:00Z'), fake.client))
+      expect(fake.messages()).toHaveLength(0)
+      await db`TRUNCATE push_tick_state`
+      await runReengagementTick(deps(clock('2026-11-22T22:14:00Z'), fake.client))
+      expect(fake.messages().map((m) => m.data.step)).toEqual([2])
+    })
+
+    it('agendador parado 3 h: o tick seguinte só olha os últimos 30 min (R1)', async () => {
+      const user = await stalledUser('2026-11-20')
+      await db`INSERT INTO push_enrollments(user_id, episode_date, enrolled_day) VALUES (${user}, '2026-11-20', 0)`
+      const fake = fakeClient()
+      const c = clock('2026-11-22T19:30:00Z') // 16h30 SP
+      await runReengagementTick(deps(c, fake.client))
+      // Volta às 19h45 SP (22:45Z): o alvo das 19h (22:00Z) ficou 45 min para trás.
+      c.set('2026-11-22T22:45:00Z')
+      await runReengagementTick(deps(c, fake.client))
+      expect(fake.messages()).toHaveLength(0)
+      expect(await sends()).toHaveLength(0)
+      expect(await lastEnd()).toBe('2026-11-22T22:45:00.000Z')
+    })
+
+    it('dentro do limite de 30 min, o atraso do agendador é coberto', async () => {
+      const user = await stalledUser('2026-11-20')
+      await db`INSERT INTO push_enrollments(user_id, episode_date, enrolled_day) VALUES (${user}, '2026-11-20', 0)`
+      const fake = fakeClient()
+      const c = clock('2026-11-22T21:50:00Z')
+      await runReengagementTick(deps(c, fake.client))
+      c.set('2026-11-22T22:19:00Z') // 29 min depois; alvo 22:00Z
+      await runReengagementTick(deps(c, fake.client))
+      expect(fake.messages().map((m) => m.data.step)).toEqual([2])
+    })
+
+    it('ticks concorrentes: sem duplicar e sem buraco', async () => {
+      const users: string[] = []
+      for (let i = 0; i < 4; i++) {
+        const u = await stalledUser('2026-11-20')
+        users.push(u)
+        await db`INSERT INTO push_enrollments(user_id, episode_date, enrolled_day) VALUES (${u}, '2026-11-20', 0)`
+      }
+      const fake = fakeClient()
+      await runReengagementTick(deps(clock('2026-11-22T21:50:00Z'), fake.client))
+      // Dois ticks quase juntos depois do alvo (22:00Z).
+      await Promise.all([
+        runReengagementTick(deps(clock('2026-11-22T22:10:00Z'), fake.client)),
+        runReengagementTick(deps(clock('2026-11-22T22:11:00Z'), fake.client)),
+      ])
+      const tokens = fake.messages().map((m) => m.to)
+      expect(tokens.sort()).toEqual(users.map((u) => `ExponentPushToken[${u}]`).sort())
+      expect(await lastEnd()).toBe('2026-11-22T22:11:00.000Z')
+    })
+
+    it('dry-run usa a mesma janela e não chama o Expo', async () => {
+      const user = await stalledUser('2026-11-20')
+      await db`INSERT INTO push_enrollments(user_id, episode_date, enrolled_day) VALUES (${user}, '2026-11-20', 0)`
+      const fake = fakeClient()
+      const c = clock('2026-11-22T21:56:00Z')
+      await runReengagementTick(deps(c, fake.client, { dryRun: true }))
+      c.set('2026-11-22T22:24:00Z')
+      await runReengagementTick(deps(c, fake.client, { dryRun: true }))
+      expect(fake.batches).toHaveLength(0)
+      expect(await sends()).toEqual([expect.objectContaining({ step: 2, status: 'dry_run' })])
+    })
   })
 
   describe('recibos (A5)', () => {

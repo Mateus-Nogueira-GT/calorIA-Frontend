@@ -277,6 +277,37 @@ describe('cadência (§2, §3)', () => {
     })
   })
 
+  describe('janela explícita (tick com jitter do agendador)', () => {
+    const win = (start: string, end: string) => ({ start: utc(start), end: utc(end) })
+    it('alvo dentro de [início, fim) sai, mesmo com a janela maior que 15 min', () => {
+      const d = nextReengagementStep(
+        base(),
+        utc('2026-11-22T22:28:00Z'),
+        REENGAGEMENT_RULES,
+        win('2026-11-22T21:46:00Z', '2026-11-22T22:28:00Z'),
+      )
+      expect(sent(d)).toBe(2)
+    })
+    it('alvo antes do início da janela não sai, mesmo a menos de 15 min de agora', () => {
+      const d = nextReengagementStep(
+        base(),
+        utc('2026-11-22T22:05:00Z'),
+        REENGAGEMENT_RULES,
+        win('2026-11-22T22:01:00Z', '2026-11-22T22:05:00Z'),
+      )
+      expect(d.send).toBeNull()
+    })
+    it('janela vazia não faz nada', () => {
+      const d = nextReengagementStep(
+        base(),
+        utc('2026-11-22T22:05:00Z'),
+        REENGAGEMENT_RULES,
+        win('2026-11-22T22:05:00Z', '2026-11-22T22:05:00Z'),
+      )
+      expect(d.send).toBeNull()
+    })
+  })
+
   describe('silêncio noturno 21h–8h (§3.5)', () => {
     it('alvo às 20h50 avaliado às 21h02 não sai (registrado como quiet_hours)', () => {
       const plan = [{ mealType: 'dinner', name: 'Jantar', time: '20:50', kcal: 500 }]

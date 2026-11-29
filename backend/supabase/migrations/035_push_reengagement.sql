@@ -67,6 +67,19 @@ ALTER TABLE public.push_sends ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.push_enrollments FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON public.push_sends FROM PUBLIC, anon, authenticated;
 
+-- ─── Janela do agendador ─────────────────────────────────────────────────────
+-- Fim da última janela processada pelo tick. No Vercel Hobby o agendador tem
+-- jitter fixo de 15 min: com a janela fixa [agora − 15 min, agora), ticks às
+-- 12h16 e 12h44 deixavam 12h16–12h29 descoberto. Cada tick reivindica
+-- [max(last_window_end, agora − lookback), agora) e avança o fim. Uma linha só.
+CREATE TABLE IF NOT EXISTS public.push_tick_state (
+  id               SMALLINT    PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  last_window_end  TIMESTAMPTZ NOT NULL
+);
+
+ALTER TABLE public.push_tick_state ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.push_tick_state FROM PUBLIC, anon, authenticated;
+
 -- ─── Último registro (§3.2) ──────────────────────────────────────────────────
 -- Maior data local entre: meals.meal_date; data local de diet_meals.completed_at;
 -- data local de weight_entries.created_at. NULL = nunca registrou (regra 5).

@@ -93,6 +93,13 @@ export const envSchema = z
       (v) => (v === '' || v == null ? undefined : v),
       z.coerce.number().int().positive().default(500),
     ),
+    // Minutos que o tick olha para trás, no máximo, desde o fim da última janela
+    // (o jitter do Vercel Hobby atrasa o tick até 15 min). Depois de uma queda,
+    // nada mais velho que isto é recuperado (R1).
+    PUSH_TICK_MAX_LOOKBACK: z.preprocess(
+      (v) => (v === '' || v == null ? undefined : v),
+      z.coerce.number().int().positive().max(120).default(30),
+    ),
     // Protege /internal/push/* (Vercel Schedules manda Authorization: Bearer).
     // Ausente → as rotas internas sempre respondem 401.
     CRON_SECRET: z.preprocess(

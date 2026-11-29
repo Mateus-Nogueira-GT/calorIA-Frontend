@@ -19,6 +19,7 @@ describe('env do push (padrões seguros)', () => {
         PUSH_REENGAGEMENT_DRY_RUN: '',
         PUSH_REENGAGEMENT_ALLOWLIST: ' ',
         PUSH_TICK_MAX_SENDS: '',
+        PUSH_TICK_MAX_LOOKBACK: '',
         CRON_SECRET: '',
         EXPO_ACCESS_TOKEN: '',
       },
@@ -28,6 +29,7 @@ describe('env do push (padrões seguros)', () => {
       expect(env.PUSH_REENGAGEMENT_DRY_RUN).toBe(true)
       expect(env.PUSH_REENGAGEMENT_ALLOWLIST).toBeNull()
       expect(env.PUSH_TICK_MAX_SENDS).toBe(500)
+      expect(env.PUSH_TICK_MAX_LOOKBACK).toBe(30)
       expect(env.CRON_SECRET).toBeUndefined()
       expect(env.EXPO_ACCESS_TOKEN).toBeUndefined()
     }

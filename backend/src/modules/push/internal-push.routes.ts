@@ -47,6 +47,7 @@ export function defaultTick(fastify: FastifyInstance): Promise<TickResult> {
       dryRun: env.PUSH_REENGAGEMENT_DRY_RUN,
       allowlist: env.PUSH_REENGAGEMENT_ALLOWLIST,
       maxSends: env.PUSH_TICK_MAX_SENDS,
+      maxLookbackMinutes: env.PUSH_TICK_MAX_LOOKBACK,
     },
   })
 }

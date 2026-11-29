@@ -37,6 +37,8 @@ export interface TickConfig {
   /** null = todos; lista = só esses ids (id malformado não casa com ninguém). */
   allowlist: string[] | null
   maxSends: number
+  /** Quanto o tick olha para trás no máximo (R1 depois de queda). Padrão 30. */
+  maxLookbackMinutes?: number
 }
 
 export interface TickLogger {
@@ -70,6 +72,35 @@ export interface TickResult {
 }
 
 const JITTER_BUCKET_MS = 15_000
+const DEFAULT_LOOKBACK_MINUTES = 30
+
+/**
+ * Reivindica a janela deste tick: [max(fim anterior, agora − lookback), agora).
+ * A trava da linha (FOR UPDATE) serializa ticks concorrentes: o segundo lê o
+ * fim já avançado pelo primeiro e fica com o resto (ou com janela vazia).
+ * Primeira execução: [agora − 15 min, agora).
+ */
+async function claimWindow(
+  db: postgres.Sql,
+  now: Date,
+  lookbackMinutes: number,
+  firstWindowMinutes: number,
+): Promise<{ start: Date; end: Date }> {
+  const firstStart = new Date(now.getTime() - firstWindowMinutes * 60_000)
+  await db`INSERT INTO push_tick_state (id, last_window_end) VALUES (1, ${firstStart})
+    ON CONFLICT (id) DO NOTHING`
+  const [row] = await db<{ previous: Date }[]>`
+    WITH prev AS (
+      SELECT last_window_end AS previous FROM push_tick_state WHERE id = 1 FOR UPDATE
+    )
+    UPDATE push_tick_state t
+    SET last_window_end = GREATEST(t.last_window_end, ${now}::timestamptz)
+    FROM prev WHERE t.id = 1
+    RETURNING prev.previous
+  `
+  const floor = now.getTime() - lookbackMinutes * 60_000
+  return { start: new Date(Math.max(new Date(row.previous).getTime(), floor)), end: now }
+}
 const IN_FLIGHT = 'in_flight'
 
 interface StateRow {
@@ -256,6 +287,15 @@ export async function runReengagementTick(deps: TickDeps): Promise<TickResult> {
   if (!config.enabled) return { ...result, status: 'disabled' }
 
   const tickAt = now()
+  const window = await claimWindow(
+    db,
+    tickAt,
+    config.maxLookbackMinutes ?? DEFAULT_LOOKBACK_MINUTES,
+    rules.windowMinutes,
+  )
+  // Janela vazia: outro tick concorrente já cobriu até aqui.
+  if (window.start.getTime() >= window.end.getTime()) return result
+
   const states = await loadStates(db, tickAt, config.allowlist)
   result.evaluated = states.length
 
@@ -266,7 +306,7 @@ export async function runReengagementTick(deps: TickDeps): Promise<TickResult> {
   for (const state of states)
     decisions.push({
       state: state as ReengagementState & { lastRegistro: string },
-      d: nextReengagementStep(state, tickAt, rules),
+      d: nextReengagementStep(state, tickAt, rules, window),
     })
 
   // R2: pontos de entrada.
@@ -375,7 +415,8 @@ export async function runReengagementTick(deps: TickDeps): Promise<TickResult> {
   for (const offset of [...groups.keys()].sort((a, b) => a - b)) {
     const group = groups.get(offset) as Claimed[]
     const wait = start + offset - now().getTime()
-    if (wait > 0) await sleep(wait)
+    // Sempre passa pelo sleep (0 ms no primeiro grupo): ponto único antes da revalidação.
+    await sleep(Math.max(0, wait))
     await sendGroup(deps, group, rules, result, batchSize, now)
   }
 

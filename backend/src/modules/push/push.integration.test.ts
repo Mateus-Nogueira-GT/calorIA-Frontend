@@ -116,6 +116,24 @@ import {
     expect(row).toEqual({ ticket_ids: [], opened_at: null })
   })
 
+  it('push_tick_state: uma linha só (id = 1), RLS ligada, sem acesso do cliente', async () => {
+    await db`INSERT INTO push_tick_state(last_window_end) VALUES ('2026-11-22T12:00:00Z')`
+    await expect(
+      db`INSERT INTO push_tick_state(id, last_window_end) VALUES (2, now())`,
+    ).rejects.toMatchObject({ code: '23514' })
+    await expect(
+      db`INSERT INTO push_tick_state(last_window_end) VALUES (now())`,
+    ).rejects.toMatchObject({
+      code: '23505',
+    })
+    const [t] = await db`SELECT relrowsecurity FROM pg_class WHERE relname = 'push_tick_state'`
+    expect(t.relrowsecurity).toBe(true)
+    const grants = await db`SELECT 1 FROM information_schema.role_table_grants
+      WHERE grantee IN ('anon', 'authenticated', 'PUBLIC') AND table_name = 'push_tick_state'`
+    expect(grants).toHaveLength(0)
+    await db`DELETE FROM push_tick_state`
+  })
+
   it('tabelas novas: RLS ligada e nenhum acesso para anon/authenticated', async () => {
     const rls = await db`SELECT relname, relrowsecurity FROM pg_class
       WHERE relname IN ('push_devices', 'push_enrollments', 'push_sends') ORDER BY relname`
