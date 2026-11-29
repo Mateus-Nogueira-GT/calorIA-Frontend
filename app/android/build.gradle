@@ -34,6 +34,7 @@ buildscript {
         classpath("com.facebook.react:react-native-gradle-plugin")
         // Sem versão: quem manda é o react-native-gradle-plugin (RN 0.85 → AGP 8.12.0, KGP 2.1.20).
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin")
+        classpath("com.google.gms:google-services:4.4.2")
     }
 }
 

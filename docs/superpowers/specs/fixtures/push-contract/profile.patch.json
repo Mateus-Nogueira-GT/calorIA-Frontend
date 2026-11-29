@@ -1,0 +1,13 @@
+{
+  "valid": [
+    { "target_weight_kg": 68.5 },
+    { "target_weight_kg": null },
+    { "push_reminders_enabled": false },
+    { "push_show_numbers": true }
+  ],
+  "invalid": [
+    { "target_weight_kg": 19.9 },
+    { "target_weight_kg": 400.1 },
+    { "push_reminders_enabled": "sim" }
+  ]
+}

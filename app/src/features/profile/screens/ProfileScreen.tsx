@@ -152,6 +152,12 @@ export function ProfileScreen({ navigation }: TabScreenProps<'Profile'>): React.
             testID="profile-coach-personality-btn"
           />
           <ProfileMenuItem
+            label="Notificações"
+            description="Lembretes de refeição e privacidade na tela bloqueada"
+            onPress={() => navigation.navigate('ProfileNotifications')}
+            testID="profile-notifications-btn"
+          />
+          <ProfileMenuItem
             label="Evolução"
             description="Acompanhe seu peso e o histórico de calorias"
             onPress={() => navigation.navigate('Evolution')}

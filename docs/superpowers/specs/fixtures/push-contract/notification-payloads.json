@@ -1,0 +1,17 @@
+{
+  "android_channel_id": "lembretes",
+  "known": [
+    { "data": { "kind": "reengagement", "send_id": "11111111-1111-4111-8111-111111111101", "step": 1,  "deep_link": "scanner" },    "route": { "name": "Scanner", "params": { "screen": "Capture" } } },
+    { "data": { "kind": "reengagement", "send_id": "11111111-1111-4111-8111-111111111102", "step": 2,  "deep_link": "scanner" },    "route": { "name": "Scanner", "params": { "screen": "Capture" } } },
+    { "data": { "kind": "reengagement", "send_id": "11111111-1111-4111-8111-111111111103", "step": 3,  "deep_link": "diet_today" }, "route": { "name": "App", "params": { "screen": "Dashboard" } } },
+    { "data": { "kind": "reengagement", "send_id": "11111111-1111-4111-8111-111111111105", "step": 5,  "deep_link": "evolution" },  "route": { "name": "Evolution" } },
+    { "data": { "kind": "reengagement", "send_id": "11111111-1111-4111-8111-111111111107", "step": 7,  "deep_link": "scanner" },    "route": { "name": "Scanner", "params": { "screen": "Capture" } } },
+    { "data": { "kind": "reengagement", "send_id": "11111111-1111-4111-8111-111111111114", "step": 14, "deep_link": "coach" },      "route": { "name": "App", "params": { "screen": "Coach" } } },
+    { "data": { "kind": "reengagement", "send_id": "11111111-1111-4111-8111-111111111130", "step": 30, "deep_link": "dashboard" },  "route": { "name": "App", "params": { "screen": "Dashboard" } } }
+  ],
+  "ignored": [
+    { "data": { "kind": "promo", "send_id": "11111111-1111-4111-8111-111111111199", "deep_link": "dashboard" } },
+    { "data": { "kind": "reengagement", "send_id": "11111111-1111-4111-8111-111111111198", "step": 9, "deep_link": "loja" } },
+    { "data": {} }
+  ]
+}

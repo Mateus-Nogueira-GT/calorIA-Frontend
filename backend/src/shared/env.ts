@@ -1,7 +1,7 @@
 import 'dotenv/config'
 import { z } from 'zod'
 
-const envSchema = z
+export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
     PORT: z.coerce.number().default(3000),
@@ -55,6 +55,61 @@ const envSchema = z
         .url()
         .refine((value) => new URL(value).protocol === 'https:', 'Use HTTPS')
         .optional(),
+    ),
+
+    // Push de reengajamento (spec 2026-11-29 §4.7). Desligado por padrão; ligado,
+    // começa em dry-run (grava push_sends, não chama o Expo).
+    PUSH_REENGAGEMENT_ENABLED: z.preprocess(
+      (v) => (v === '' || v == null ? undefined : v),
+      z
+        .enum(['true', 'false'])
+        .default('false')
+        .transform((v) => v === 'true'),
+    ),
+    PUSH_REENGAGEMENT_DRY_RUN: z.preprocess(
+      (v) => (v === '' || v == null ? undefined : v),
+      z
+        .enum(['true', 'false'])
+        .default('true')
+        .transform((v) => v === 'true'),
+    ),
+    // Ids separados por vírgula. Vazio = todos. Id malformado não casa com ninguém.
+    PUSH_REENGAGEMENT_ALLOWLIST: z.preprocess(
+      (v) => ((typeof v === 'string' && v.trim() === '') || v == null ? undefined : v),
+      z
+        .string()
+        .optional()
+        .transform((v) =>
+          v === undefined
+            ? null
+            : v
+                .split(',')
+                .map((id) => id.trim())
+                .filter(Boolean),
+        ),
+    ),
+    // R7: acima disto, o tick não envia nada (disjuntor).
+    PUSH_TICK_MAX_SENDS: z.preprocess(
+      (v) => (v === '' || v == null ? undefined : v),
+      z.coerce.number().int().positive().default(500),
+    ),
+    // Minutos que o tick olha para trás, no máximo, desde o fim da última janela
+    // (o jitter do Vercel Hobby atrasa o tick até 15 min). Depois de uma queda,
+    // nada mais velho que isto é recuperado (R1).
+    PUSH_TICK_MAX_LOOKBACK: z.preprocess(
+      (v) => (v === '' || v == null ? undefined : v),
+      z.coerce.number().int().positive().max(120).default(30),
+    ),
+    // Protege /internal/push/* (Vercel Schedules manda Authorization: Bearer).
+    // Ausente → as rotas internas sempre respondem 401.
+    CRON_SECRET: z.preprocess(
+      (v) => (v === '' || v == null ? undefined : v),
+      z.string().optional(),
+    ),
+    // Opcional: só se o "Enhanced Push Security" estiver ligado no projeto Expo.
+    EXPO_ACCESS_TOKEN: z.preprocess(
+      (v) => (v === '' || v == null ? undefined : v),
+      z.string().optional(),
     ),
 
     // Supabase

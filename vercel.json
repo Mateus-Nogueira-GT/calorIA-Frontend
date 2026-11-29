@@ -16,5 +16,17 @@
       "maxDuration": 300,
       "includeFiles": "backend/node_modules/openai/**"
     }
+  },
+  "schedules": {
+    "push-reengagement-tick": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/internal/push/reengagement/tick",
+      "requestMethod": "POST"
+    },
+    "push-receipts": {
+      "schedule": "7 * * * *",
+      "path": "/api/internal/push/receipts",
+      "requestMethod": "POST"
+    }
   }
 }

@@ -51,9 +51,10 @@ export type RootStackParamList = {
   /** Recarga de créditos pelo Asaas (spec 2026-11-12). */
   BuyCredits: undefined;
   Admin: undefined;
-  App: undefined;
+  App: NavigatorScreenParams<TabParamList> | undefined;
   ProfileGoals: undefined;
   ProfileCoachPersonality: undefined;
+  ProfileNotifications: undefined;
   ProfileEdit: undefined;
   /** Saiu da tab bar (7 abas truncavam em telas pequenas) — acessada pelo Perfil. */
   Evolution: undefined;

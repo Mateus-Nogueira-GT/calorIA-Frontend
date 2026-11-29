@@ -22,14 +22,19 @@ import type { Profile, UpdateProfileBody } from './users.schemas.js'
  * Os outros módulos que leem decimais (weight, food-log, diets) já convertiam
  * com Number(); users era o único que devolvia a linha crua.
  */
-interface DbProfileRow extends Omit<Profile, 'weight_kg'> {
+interface DbProfileRow extends Omit<Profile, 'weight_kg' | 'target_weight_kg'> {
   weight_kg: string | number | null
+  target_weight_kg: string | number | null
 }
+
+const toNumberOrNull = (v: string | number | null | undefined) =>
+  v === null || v === undefined ? null : Number(v)
 
 export function toProfile(row: DbProfileRow): Profile {
   return {
     ...row,
-    weight_kg: row.weight_kg === null || row.weight_kg === undefined ? null : Number(row.weight_kg),
+    weight_kg: toNumberOrNull(row.weight_kg),
+    target_weight_kg: toNumberOrNull(row.target_weight_kg),
   }
 }
 
@@ -56,6 +61,11 @@ export async function getUserProfile(fastify: FastifyInstance, userId: string): 
       -- S1: sequência parada (último dia antes de ontem em Brasília) vale 0.
       CASE WHEN s.last_active_date < (now() AT TIME ZONE 'America/Sao_Paulo')::date - 1
         THEN 0 ELSE s.current_streak END AS current_streak,
+      -- Push (035). Via to_jsonb para o perfil seguir funcionando num banco
+      -- ainda sem a 035 (mesmo padrão de total_fiber nas dietas).
+      (to_jsonb(p) ->> 'target_weight_kg')::numeric AS target_weight_kg,
+      COALESCE((to_jsonb(p) ->> 'push_reminders_enabled')::boolean, TRUE) AS push_reminders_enabled,
+      COALESCE((to_jsonb(p) ->> 'push_show_numbers')::boolean, FALSE) AS push_show_numbers,
       p.created_at::TEXT AS created_at,
       p.updated_at::TEXT AS updated_at
     FROM profiles p

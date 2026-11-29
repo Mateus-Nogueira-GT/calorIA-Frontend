@@ -38,6 +38,12 @@ export const profileSchema = z.object({
   allergies: z.array(z.string()).nullable(),
   /** Streak canônico do backend (G5) — o app não deve recalcular localmente. */
   current_streak: z.number().int().nullable(),
+  /** Meta de peso (push de reengajamento, dia 5). */
+  target_weight_kg: z.number().nullable(),
+  /** Lembretes de reengajamento (Perfil › Notificações). */
+  push_reminders_enabled: z.boolean(),
+  /** Peso e kg nos lembretes (aparecem na tela bloqueada). */
+  push_show_numbers: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
 })
@@ -45,6 +51,7 @@ export const profileSchema = z.object({
 // ─── Requests ─────────────────────────────────────────────────────────────────
 
 const WEIGHT_MESSAGE = `Peso deve ficar entre ${BODY_LIMITS.weightKg.min} e ${BODY_LIMITS.weightKg.max} kg`
+const TARGET_WEIGHT_MESSAGE = 'Meta de peso deve ficar entre 20 e 400 kg'
 const HEIGHT_MESSAGE = `Altura deve ficar entre ${BODY_LIMITS.heightCm.min} e ${BODY_LIMITS.heightCm.max} cm`
 
 export const updateProfileBodySchema = z
@@ -86,6 +93,14 @@ export const updateProfileBodySchema = z
     coach_gender: coachGenderEnum.optional(),
     dietary_restrictions: z.array(z.string()).max(20).optional(),
     allergies: z.array(z.string()).max(20).optional(),
+    target_weight_kg: z
+      .number({ invalid_type_error: 'Meta de peso deve ser um número' })
+      .min(20, TARGET_WEIGHT_MESSAGE)
+      .max(400, TARGET_WEIGHT_MESSAGE)
+      .nullable()
+      .optional(),
+    push_reminders_enabled: z.boolean().optional(),
+    push_show_numbers: z.boolean().optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: 'Informe ao menos um campo para atualizar',
