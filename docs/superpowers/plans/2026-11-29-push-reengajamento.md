@@ -79,7 +79,7 @@ Tarefa 0 (contrato + fixtures) ──┬──► Frente A: backend   (fix/push-
 - [x] Commit.
 
 ### A3. Motor puro `nextReengagementStep`
-- [ ] Tabela de testes da cadência:
+- [x] Tabela de testes da cadência:
   - cada linha da spec §2, com as condições de §3;
   - variações de fuso;
   - janela de 15 minutos;
@@ -87,14 +87,14 @@ Tarefa 0 (contrato + fixtures) ──┬──► Frente A: backend   (fix/push-
   - domingo do dia 7;
   - meta atingida;
   - `show_numbers` desligado.
-- [ ] Tabela de testes **anti-flood**, um caso por regra:
+- [x] Tabela de testes **anti-flood**, um caso por regra:
   - **R1:** um tick fora da janela devolve nada. Um passo de ontem não enviado não sai hoje.
   - **R2:** ponto de entrada no dia 10 → os dias 1–7 viram `enrolled_mid_episode` e nada sai antes do dia 14. Ponto de entrada no dia 3 antes das 19h → o dia 3 **não** sai, porque é igual ao dia de entrada; o próximo passo é o dia 5.
   - **R3:** dois passos no mesmo dia → sai só o mais tardio e o outro vira `daily_cap`. Um push há 10 h → nenhum envio, por causa das 18 h mínimas.
   - **R5:** `last_seen_at` há 3 h → `recently_open`, e o passo não é remarcado.
   - **R6:** passo com `dry_run` → não sai como real.
-- [ ] Implementar. As constantes (4/7, 21h–8h, 15 min, 18 h, 12 h) ficam num único objeto.
-- [ ] Commit.
+- [x] Implementar. As constantes (4/7, 21h–8h, 15 min, 18 h, 12 h) ficam num único objeto.
+- [x] Commit.
 
 ### A4. Tick, disjuntor, revalidação e envio
 - [ ] Testes de integração com Postgres e um client Expo falso:
