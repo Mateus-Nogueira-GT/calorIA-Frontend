@@ -130,36 +130,36 @@ Tarefa 0 (contrato + fixtures) ──┬──► Frente A: backend   (fix/push-
 ## Frente B: app (`fix/push-app`)
 
 ### B1. Perfil: meta de peso e tela de notificações (sai por OTA)
-- [ ] Testes, com o mock do `profile.*.json`:
+- [x] Testes, com o mock do `profile.*.json`:
   - o campo "Meta de peso" aceita vírgula decimal, valida o intervalo de 20 a 400 e salva;
   - Perfil › Notificações tem os dois toggles e salva.
   - Sem o módulo nativo de notificações, a tela mostra "Disponível na próxima versão do app" no lugar do status da permissão. Essa detecção acontece em tempo de execução, não em tempo de build.
-- [ ] Implementar e fazer o commit. Esta tarefa pode ser mergeada e publicada por OTA antes do resto.
+- [x] Implementar e fazer o commit. Esta tarefa pode ser mergeada e publicada por OTA antes do resto.
 
 ### B2. Base nativa
-- [ ] Rodar `npx expo install expo-notifications`.
-- [ ] iOS: incluir `aps-environment`.
-- [ ] Android: incluir `POST_NOTIFICATIONS`, criar o canal `lembretes` e referenciar o `google-services.json` como secret de arquivo do EAS, sem commitar o arquivo.
-- [ ] Gerar o fingerprint novo e registrar no commit que ele mudou. Commit.
+- [x] Rodar `npx expo install expo-notifications`.
+- [x] iOS: incluir `aps-environment`.
+- [x] Android: incluir `POST_NOTIFICATIONS`, criar o canal `lembretes` e referenciar o `google-services.json` como secret de arquivo do EAS, sem commitar o arquivo.
+- [x] Gerar o fingerprint novo e registrar no commit que ele mudou. Commit.
 
 ### B3. Permissão, token, fuso e `seen`
-- [ ] Testes do `push.service.ts`, com os mocks dos fixtures de device:
+- [x] Testes do `push.service.ts`, com os mocks dos fixtures de device:
   - a folha própria aparece depois do primeiro registro salvo, e depois mais no máximo 2 vezes, a cada 14 dias;
   - "Sim" abre a permissão do sistema;
   - com permissão, o app faz `POST /push/devices` com o fuso IANA;
   - ao voltar para o primeiro plano, chama `POST /push/devices/seen`;
   - no logout, chama `DELETE`;
   - na troca de conta, usa a guarda de sessão (`captureSessionOwner`) e não registra o token da conta anterior.
-- [ ] Implementar e fazer o commit.
+- [x] Implementar e fazer o commit.
 
 ### B4. Toque na notificação
-- [ ] Testes, para cada payload de `notification-payloads.json`:
+- [x] Testes, para cada payload de `notification-payloads.json`:
   - com o app aberto, navega para a rota certa;
   - com o app fechado, espera a navegação montar e navega;
   - chama `POST /push/opened` com o `send_id`;
   - ignora `kind` e `deep_link` desconhecidos.
-- [ ] Implementar e fazer o commit.
-- [ ] Rodar `tsc` e o jest completo.
+- [x] Implementar e fazer o commit.
+- [x] Rodar `tsc` e o jest completo.
 
 ---
 
