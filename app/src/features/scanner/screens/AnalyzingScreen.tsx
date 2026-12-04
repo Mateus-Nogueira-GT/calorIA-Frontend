@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, typography, spacing } from '@theme';
@@ -12,6 +12,8 @@ import { BuyCreditsButton } from '@features/credits/components/BuyCreditsButton'
 
 const cancelLabel = 'Cancelar análise';
 const backLabel = 'Voltar';
+const retryLabel = 'Tentar novamente';
+const retakeLabel = 'Escolher outra foto';
 
 type Props = ScannerStackScreenProps<'Analyzing'>;
 
@@ -25,7 +27,9 @@ export function AnalyzingScreen({ navigation, route }: Props): React.JSX.Element
   const cancelAnalyze = useScannerStore((s) => s.cancelAnalyze);
   const isAnalyzing = useScannerStore((s) => s.isAnalyzing);
   const error = useScannerStore((s) => s.error);
+  const errorAction = useScannerStore((s) => s.analysisErrorAction);
   const guest = useIsGuestScanner();
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -41,7 +45,7 @@ export function AnalyzingScreen({ navigation, route }: Props): React.JSX.Element
       // fazia a próxima foto ser ignorada e a tela nova ficava na animação.
       if (useScannerStore.getState().isAnalyzing) cancelAnalyze();
     };
-  }, [analyze, cancelAnalyze, guest, navigation, route.params.image]);
+  }, [analyze, attempt, cancelAnalyze, guest, navigation, route.params.image]);
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -49,11 +53,20 @@ export function AnalyzingScreen({ navigation, route }: Props): React.JSX.Element
         <View style={styles.errorBox}>
           <Text style={styles.errorText}>{error}</Text>
           {error === INSUFFICIENT_CREDITS_MESSAGE && <BuyCreditsButton />}
+          {errorAction === 'retry' && (
+            <Button variant="primary" onPress={() => setAttempt((value) => value + 1)}>
+              {retryLabel}
+            </Button>
+          )}
           <Button
-            variant={error === INSUFFICIENT_CREDITS_MESSAGE ? 'secondary' : 'primary'}
+            variant={
+              error === INSUFFICIENT_CREDITS_MESSAGE || errorAction === 'retry'
+                ? 'secondary'
+                : 'primary'
+            }
             onPress={() => navigation.goBack()}
           >
-            {backLabel}
+            {errorAction === 'retake' ? retakeLabel : backLabel}
           </Button>
         </View>
       ) : (

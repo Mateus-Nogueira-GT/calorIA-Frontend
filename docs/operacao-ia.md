@@ -9,6 +9,7 @@ Referência rápida para quem opera o backend. Spec: `docs/superpowers/specs/202
 | `OPENAI_MODEL` | `openai/gpt-6.1-sol` | chat do coach |
 | `OPENAI_DIET_MODEL` | = `OPENAI_MODEL` | geração de dias (7 chamadas/dieta) |
 | `OPENAI_VISION_MODEL` | `openai/gpt-6.1-sol` | scanner |
+| `OPENAI_VISION_DETAIL` | `high` | detalhe das fotos do scanner. Aceita `low` para voltar à política anterior |
 | `OPENAI_FALLBACK_MODELS` | vazio | fallbacks do OpenRouter (CSV) |
 | `AI_DAILY_TOKEN_CAP` | `200000` | teto diário de tokens por usuário, contado **separado** para o coach (`chat` + `transcribe` + `speech`) e para a visão (`vision`) → 429 `AI_QUOTA_EXCEEDED` com `details.retryAt` |
 | `AI_DIET_DAILY_TOKEN_CAP` | `400000` | teto diário da geração de dieta (`diet_day`), separado do coach. Estimativa de ~2 dietas completas no pior caso (7 × 20k de saída + prompt); ajustar pelo consumo real (consulta abaixo). Estourado: o job falha com `AI_QUOTA_EXCEEDED`, o chat segue |
@@ -114,6 +115,14 @@ SELECT user_id, SUM(total_tokens) AS used FROM ai_usage
 WHERE created_at >= NOW() - interval '24 hours'
 GROUP BY user_id HAVING SUM(total_tokens) > 150000 ORDER BY used DESC;
 ```
+
+## Qualidade visual do scanner
+
+O scanner pede `detail: high` na análise quando não há resultado em cache.
+A opção vale para as rotas de conta e convidado. O nível de detalhe separa as chaves
+de cache, inclusive para `NOT_FOOD`. A configuração `OPENAI_VISION_DETAIL=low`
+volta a usar as chaves anteriores. O detalhe mais alto pode alterar o uso de tokens
+e a latência. Verifique ambos em conjunto com as taxas de 422 e 502.
 
 ## Manutenção — `scan_cache` cresce sem limite
 

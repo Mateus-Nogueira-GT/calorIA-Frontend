@@ -1,0 +1,54 @@
+import OpenAI from 'openai'
+import { env } from '../src/shared/env.js'
+import { evaluatePhotos, loadPhotos, summarizeResults } from './scanner-vision-eval.js'
+
+async function main() {
+  const [manifestFile, maxCalls, ...extra] = process.argv.slice(2)
+  if (process.env.AI_MODEL_SMOKE !== '1' || !manifestFile || !maxCalls || extra.length > 0) {
+    throw new Error('Requer AI_MODEL_SMOKE=1 e argumentos <manifesto.json> <máximo-de-chamadas>')
+  }
+  if (
+    new URL(env.OPENAI_BASE_URL).origin !== 'https://openrouter.ai' ||
+    !env.OPENAI_API_KEY.trim()
+  ) {
+    throw new Error('Requer OpenRouter configurado')
+  }
+
+  const photos = await loadPhotos(manifestFile, Number(maxCalls))
+  const client = new OpenAI({
+    apiKey: env.OPENAI_API_KEY,
+    baseURL: env.OPENAI_BASE_URL,
+    timeout: 50_000,
+    maxRetries: 0,
+  })
+  const results = await evaluatePhotos(photos, (params) =>
+    client.beta.chat.completions.parse(params),
+  )
+  console.log(
+    JSON.stringify(
+      {
+        requestedModel: env.OPENAI_VISION_MODEL,
+        requestedFallbacks: env.OPENAI_FALLBACK_MODELS ?? null,
+        calls: photos.length * 2,
+        summary: summarizeResults(results),
+        results,
+      },
+      null,
+      2,
+    ),
+  )
+  if (
+    results.every(
+      ({ low, high }) => low.outcome === 'technical_error' && high.outcome === 'technical_error',
+    )
+  )
+    process.exitCode = 1
+}
+
+main().catch(() => {
+  // Erros do SDK e do manifesto podem carregar dados da requisição ou caminhos privados.
+  console.error(
+    'Avaliação não executada. Confira opt-in, ambiente, manifesto e limite de chamadas.',
+  )
+  process.exitCode = 1
+})
