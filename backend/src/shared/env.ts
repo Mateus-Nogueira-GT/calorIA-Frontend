@@ -171,6 +171,10 @@ export const envSchema = z
       (v) => (v === '' || v == null ? undefined : v),
       z.string().default('openai/gpt-6.1-sol'),
     ),
+    OPENAI_VISION_DETAIL: z.preprocess(
+      (v) => (v === '' || v == null ? undefined : v),
+      z.enum(['low', 'high']).default('high'),
+    ),
     // Modelo de transcrição de áudio do coach (endpoint /audio/transcriptions do
     // OpenRouter). Default resolvido no service: openai/whisper-1.
     OPENAI_TRANSCRIBE_MODEL: z.preprocess(

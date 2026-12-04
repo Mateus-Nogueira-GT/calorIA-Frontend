@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
+import { APIError } from 'openai/error.js'
 import { zodResponseFormat } from 'openai/helpers/zod.js'
 import { z } from 'zod'
 import { buildModelsField, checkDailyQuota, logAiUsage } from '../../shared/ai-usage.js'
@@ -139,10 +140,11 @@ async function analyzePhotoCore(
 ): Promise<ScanResponse> {
   await checkDailyQuota(fastify, userId, 'vision')
 
-  // OP3: a mesma foto reenviada não paga uma chamada nova.
-  const hash = createHash('sha256')
-    .update(`${SCANNER_ANALYSIS_VERSION}:${imageDataUrl}`)
-    .digest('hex')
+  const detail = env.OPENAI_VISION_DETAIL
+  // Preserva o cache de low para rollback. High tem chave própria, inclusive para rejeições.
+  const cacheVersion =
+    detail === 'high' ? `${SCANNER_ANALYSIS_VERSION}:high` : SCANNER_ANALYSIS_VERSION
+  const hash = createHash('sha256').update(`${cacheVersion}:${imageDataUrl}`).digest('hex')
   const cached = await readCache(fastify, hash)
   if (cached) {
     if (cached.notFood)
@@ -151,6 +153,7 @@ async function analyzePhotoCore(
   }
 
   let analysis: VisionAnalysis
+  let stage: 'provider' | 'response' = 'provider'
   try {
     const completion = await fastify.openai.beta.chat.completions.parse({
       model: env.OPENAI_VISION_MODEL,
@@ -162,7 +165,7 @@ async function analyzePhotoCore(
           role: 'user',
           content: [
             { type: 'text', text: 'Analise esta refeição e estime os valores nutricionais.' },
-            { type: 'image_url', image_url: { url: imageDataUrl, detail: 'low' } },
+            { type: 'image_url', image_url: { url: imageDataUrl, detail } },
           ],
         },
       ],
@@ -174,6 +177,7 @@ async function analyzePhotoCore(
       reasoning_effort: 'low',
     })
 
+    stage = 'response'
     logAiUsage(fastify, {
       feature: 'vision',
       model: env.OPENAI_VISION_MODEL,
@@ -186,7 +190,11 @@ async function analyzePhotoCore(
     analysis = visionAnalysisReadSchema.parse(parsed)
     if (analysis.is_food && analysis.items.length === 0) throw new Error('Análise sem alimentos')
   } catch (err) {
-    fastify.log.error({ err }, 'Erro ao analisar foto via Vision')
+    // Erros do SDK podem incluir cabeçalhos e conteúdo devolvido pelo provedor.
+    fastify.log.error(
+      { stage, upstreamStatus: err instanceof APIError ? (err.status ?? null) : null },
+      'Erro ao analisar foto via Vision',
+    )
     throw new AppError(502, 'VISION_ERROR', 'Não foi possível analisar a imagem. Tente novamente.')
   }
 

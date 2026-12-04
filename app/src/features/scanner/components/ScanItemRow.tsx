@@ -199,7 +199,11 @@ export function ScanItemRow({
       ) : null}
       {alternatives.length > 0 ? (
         <View style={styles.alternatives}>
-          <Text style={styles.altLabel}>É outro alimento?</Text>
+          <Text style={styles.altLabel}>
+            {item.confidence < CHECK_FOOD_BELOW
+              ? 'Qual alimento aparece na foto?'
+              : 'É outro alimento?'}
+          </Text>
           <View style={styles.altChips}>
             {alternatives.map((alt, index) => (
               <Pressable
@@ -217,12 +221,7 @@ export function ScanItemRow({
         </View>
       ) : null}
       <ConfidenceBadge confidence={item.confidence} />
-      {alternatives.length > 0 && item.confidence < CHECK_FOOD_BELOW ? (
-        <Text style={styles.uncertain} accessibilityRole="text">
-          Confira o alimento
-        </Text>
-      ) : null}
-      {item.uncertain ? (
+      {item.uncertain && alternatives.length === 0 ? (
         <Text style={styles.uncertain} accessibilityRole="text">
           Estimativa incerta — confira os valores
         </Text>

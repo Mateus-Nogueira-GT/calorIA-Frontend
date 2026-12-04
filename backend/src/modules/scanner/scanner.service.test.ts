@@ -1,7 +1,11 @@
+import { createHash } from 'node:crypto'
+import { APIError } from 'openai/error.js'
 import { zodResponseFormat } from 'openai/helpers/zod.js'
 import { parseChatCompletion } from 'openai/lib/parser.js'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { env, envSchema } from '../../shared/env.js'
 import { fakeFastify } from '../../shared/testing/fake-fastify.js'
+import { SCANNER_ANALYSIS_VERSION } from './scanner.prompt.js'
 import { visionAnalysisSchema } from './scanner.schemas.js'
 import { analyzePhoto } from './scanner.service.js'
 
@@ -35,6 +39,80 @@ describe('analyzePhoto — guardrails e cache (OP3)', () => {
     expect(r.items[0].uncertain).toBe(true)
     expect(r.items[0].name).toBe('Arroz e feijão')
     expect(calls.some((c) => c.sql.includes('INSERT INTO scan_cache'))).toBe(true)
+  })
+
+  it('pede detalhe alto por padrão e permite voltar a low pela configuração', async () => {
+    expect(envSchema.parse({ ...process.env, OPENAI_VISION_DETAIL: '' }).OPENAI_VISION_DETAIL).toBe(
+      'high',
+    )
+    expect(envSchema.safeParse({ ...process.env, OPENAI_VISION_DETAIL: 'auto' }).success).toBe(
+      false,
+    )
+
+    const previousDetail = env.OPENAI_VISION_DETAIL
+    try {
+      for (const detail of ['high', 'low'] as const) {
+        env.OPENAI_VISION_DETAIL = detail
+        const { fastify, openaiCalls } = fakeFastify([], {
+          parse: async () => ({ choices: [{ message: { parsed: analysis } }] }),
+        })
+        await analyzePhoto(fastify, IMG, null)
+        expect(openaiCalls).toHaveLength(1)
+        expect(openaiCalls[0].params).toMatchObject({
+          messages: expect.arrayContaining([
+            expect.objectContaining({
+              role: 'user',
+              content: expect.arrayContaining([
+                { type: 'image_url', image_url: { url: IMG, detail } },
+              ]),
+            }),
+          ]),
+        })
+      }
+    } finally {
+      env.OPENAI_VISION_DETAIL = previousDetail
+    }
+  })
+
+  it('reanálise em high ignora a rejeição antiga de low e grava com a nova chave', async () => {
+    const previousDetail = env.OPENAI_VISION_DETAIL
+    const legacyHash = createHash('sha256')
+      .update(`${SCANNER_ANALYSIS_VERSION}:${IMG}`)
+      .digest('hex')
+    const fake = fakeFastify(
+      [
+        [
+          'FROM scan_cache',
+          () =>
+            fake.calls.at(-1)?.params[0] === legacyHash
+              ? [{ result: { version: 2, notFood: true } }]
+              : [],
+        ],
+      ],
+      {
+        parse: async () => ({ choices: [{ message: { parsed: analysis } }] }),
+      },
+    )
+
+    try {
+      env.OPENAI_VISION_DETAIL = 'high'
+      await expect(analyzePhoto(fake.fastify, IMG, USER)).resolves.toMatchObject({
+        items: [{ name: 'Arroz e feijão' }],
+      })
+      expect(fake.openaiCalls).toHaveLength(1)
+      const highLookup = fake.calls.find((call) => call.sql.includes('FROM scan_cache'))
+      const highWrite = fake.calls.find((call) => call.sql.includes('INSERT INTO scan_cache'))
+      expect(highLookup?.params[0]).not.toBe(legacyHash)
+      expect(highWrite?.params[0]).toBe(highLookup?.params[0])
+
+      env.OPENAI_VISION_DETAIL = 'low'
+      await expect(analyzePhoto(fake.fastify, IMG, USER)).rejects.toMatchObject({
+        code: 'NOT_FOOD',
+      })
+      expect(fake.openaiCalls).toHaveLength(1)
+    } finally {
+      env.OPENAI_VISION_DETAIL = previousDetail
+    }
   })
 
   it('com cache (24h): devolve o resultado guardado SEM chamar a IA', async () => {
@@ -106,6 +184,38 @@ describe('analyzePhoto — guardrails e cache (OP3)', () => {
     // src/shared/ai-usage.test.ts para logAiUsage.
     await new Promise((resolve) => setImmediate(resolve))
     expect(logs.some((l) => l.level === 'warn')).toBe(true)
+  })
+
+  it('registra a etapa e o status do provedor sem gravar a imagem ou o erro bruto', async () => {
+    const { fastify } = fakeFastify([], {
+      parse: async () => {
+        throw new APIError(429, { image: IMG, secret: 'fixture-token' }, IMG, undefined)
+      },
+    })
+    const logError = vi.spyOn(fastify.log, 'error')
+    await expect(analyzePhoto(fastify, IMG, USER)).rejects.toMatchObject({ code: 'VISION_ERROR' })
+    expect(logError).toHaveBeenCalledWith(
+      { stage: 'provider', upstreamStatus: 429 },
+      'Erro ao analisar foto via Vision',
+    )
+    const logged = JSON.stringify(logError.mock.calls)
+    expect(logged).not.toContain(IMG)
+    expect(logged).not.toContain('fixture-token')
+  })
+
+  it('distingue erro de validação da resposta sem gravar seu conteúdo', async () => {
+    const { fastify } = fakeFastify([], {
+      parse: async () => ({
+        choices: [{ message: { parsed: { is_food: true, items: [{ name: IMG }] } } }],
+      }),
+    })
+    const logError = vi.spyOn(fastify.log, 'error')
+    await expect(analyzePhoto(fastify, IMG, USER)).rejects.toMatchObject({ code: 'VISION_ERROR' })
+    expect(logError).toHaveBeenCalledWith(
+      { stage: 'response', upstreamStatus: null },
+      'Erro ao analisar foto via Vision',
+    )
+    expect(JSON.stringify(logError.mock.calls)).not.toContain(IMG)
   })
 
   it('devolve a fibra estimada pela IA', async () => {

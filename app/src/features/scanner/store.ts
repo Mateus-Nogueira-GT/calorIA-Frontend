@@ -25,6 +25,7 @@ interface ScannerState {
   isAnalyzing: boolean;
   invalidWeightIds: string[];
   error: string | null;
+  analysisErrorAction: 'retry' | 'retake' | null;
 
   analyze: (image: string, options?: { guest?: boolean }) => Promise<void>;
   updateItem: (id: string, patch: Partial<ScanItem>) => void;
@@ -38,12 +39,16 @@ interface ScannerState {
   clear: () => void;
 }
 
-const initialState = {
-  image: null as string | null,
-  items: [] as ScanItem[],
-  invalidWeightIds: [] as string[],
+const initialState: Pick<
+  ScannerState,
+  'image' | 'items' | 'invalidWeightIds' | 'isAnalyzing' | 'error' | 'analysisErrorAction'
+> = {
+  image: null,
+  items: [],
+  invalidWeightIds: [],
   isAnalyzing: false,
-  error: null as string | null,
+  error: null,
+  analysisErrorAction: null,
 };
 
 const VALUE_KEYS = ['calories', 'protein', 'carbs', 'fat', 'fiber'] as const;
@@ -85,7 +90,7 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
     const request = ++analysisGeneration;
     const controller = new AbortController();
     analysisController = controller;
-    set({ image, isAnalyzing: true, error: null });
+    set({ image, isAnalyzing: true, error: null, analysisErrorAction: null });
     try {
       const res = guest
         ? { ...(await scannerService.analyzePhotoGuest(image)), acknowledge: undefined }
@@ -107,10 +112,15 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
       const backendError = (e as { response?: { data?: { error?: string } } }).response?.data
         ?.error;
       const status = (e as { response?: { status?: number } }).response?.status;
+      const creditError = creditErrorMessage(e);
+      let analysisErrorAction: ScannerState['analysisErrorAction'] = null;
+      if (!creditError && backendError === 'NOT_FOOD') analysisErrorAction = 'retake';
+      if (!creditError && backendError === 'VISION_ERROR') analysisErrorAction = 'retry';
       set({
         isAnalyzing: false,
+        analysisErrorAction,
         error:
-          creditErrorMessage(e) ??
+          creditError ??
           (backendError === 'NOT_FOOD'
             ? 'Não identificamos comida nesta foto — tente outro ângulo ou mais luz.'
             : guest && status === 429
@@ -306,6 +316,7 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
     analysisController = null;
     set({
       isAnalyzing: false,
+      analysisErrorAction: null,
       error:
         'Análise interrompida. Confira a solicitação em Créditos para verificar o resultado e a cobrança.',
     });

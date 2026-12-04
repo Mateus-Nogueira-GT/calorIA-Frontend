@@ -202,8 +202,7 @@ describe('ScanItemRow — alimento duvidoso (05/11, S2)', () => {
         onChooseAlternative={onChoose}
       />,
     );
-    expect(s.getByText('É outro alimento?')).toBeTruthy();
-    expect(s.getByText('Confira o alimento')).toBeTruthy();
+    expect(s.getByText('Qual alimento aparece na foto?')).toBeTruthy();
     fireEvent.press(s.getByRole('button', { name: 'Trocar para Salmão grelhado' }));
     expect(onChoose).toHaveBeenCalledWith('p1', 0);
   });
@@ -213,7 +212,7 @@ describe('ScanItemRow — alimento duvidoso (05/11, S2)', () => {
       <ScanItemRow item={{ ...pork, alternatives: [] }} onChange={() => {}} onRemove={() => {}} />,
     );
     expect(s.queryByText('É outro alimento?')).toBeNull();
-    expect(s.queryByText('Confira o alimento')).toBeNull();
+    expect(s.queryByText('Qual alimento aparece na foto?')).toBeNull();
   });
 
   it('nome trocado sem mexer nos valores → aviso de que os valores são do anterior', () => {
