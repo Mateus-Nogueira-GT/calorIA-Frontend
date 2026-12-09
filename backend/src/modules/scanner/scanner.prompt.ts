@@ -1,5 +1,6 @@
 /** Mudanças no contrato/prompt exigem nova versão de cache. */
 export const SCANNER_ANALYSIS_VERSION = 'items-weight-alt-v3'
+export const SCANNER_ANALYSIS_VERSION_V4 = 'items-weight-alt-v4'
 
 export const VISION_SYSTEM_PROMPT = `Você analisa visualmente alimentos e estima quantidades e nutrientes.
 Receberá a foto de um prato, refeição ou recipiente de comida.

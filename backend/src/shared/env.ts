@@ -175,6 +175,15 @@ export const envSchema = z
       (v) => (v === '' || v == null ? undefined : v),
       z.enum(['low', 'high']).default('high'),
     ),
+    // Versão do prompt da visão: v3 até a aceitação do v4.
+    OPENAI_VISION_PROMPT: z.preprocess(
+      (v) => (v === '' || v == null ? undefined : v),
+      z.enum(['v3', 'v4']).default('v3'),
+    ),
+    OPENAI_VISION_REASONING_EFFORT: z.preprocess(
+      (v) => (v === '' || v == null ? undefined : v),
+      z.enum(['low', 'medium', 'high']).default('low'),
+    ),
     // Modelo de transcrição de áudio do coach (endpoint /audio/transcriptions do
     // OpenRouter). Default resolvido no service: openai/whisper-1.
     OPENAI_TRANSCRIBE_MODEL: z.preprocess(

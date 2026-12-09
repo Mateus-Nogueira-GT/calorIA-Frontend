@@ -10,6 +10,8 @@ Referência rápida para quem opera o backend. Spec: `docs/superpowers/specs/202
 | `OPENAI_DIET_MODEL` | = `OPENAI_MODEL` | geração de dias (7 chamadas/dieta) |
 | `OPENAI_VISION_MODEL` | `openai/gpt-6.1-sol` | scanner |
 | `OPENAI_VISION_DETAIL` | `high` | detalhe das fotos do scanner. Aceita `low` para voltar à política anterior |
+| `OPENAI_VISION_PROMPT` | `v3` | versão do prompt da visão do scanner (`v3` ou `v4`). Fica em `v3` até a aceitação do `v4` |
+| `OPENAI_VISION_REASONING_EFFORT` | `low` | esforço de raciocínio da visão (`low`, `medium` ou `high`); define também o teto de saída: 4000, 8000 e 12000 tokens |
 | `OPENAI_FALLBACK_MODELS` | vazio | fallbacks do OpenRouter (CSV) |
 | `AI_DAILY_TOKEN_CAP` | `200000` | teto diário de tokens por usuário, contado **separado** para o coach (`chat` + `transcribe` + `speech`) e para a visão (`vision`) → 429 `AI_QUOTA_EXCEEDED` com `details.retryAt` |
 | `AI_DIET_DAILY_TOKEN_CAP` | `400000` | teto diário da geração de dieta (`diet_day`), separado do coach. Estimativa de ~2 dietas completas no pior caso (7 × 20k de saída + prompt); ajustar pelo consumo real (consulta abaixo). Estourado: o job falha com `AI_QUOTA_EXCEEDED`, o chat segue |

@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto'
-import { APIError } from 'openai/error.js'
+import { APIError, LengthFinishReasonError } from 'openai/error.js'
 import { zodResponseFormat } from 'openai/helpers/zod.js'
 import { parseChatCompletion } from 'openai/lib/parser.js'
 import { describe, expect, it, vi } from 'vitest'
 import { env, envSchema } from '../../shared/env.js'
 import { fakeFastify } from '../../shared/testing/fake-fastify.js'
-import { SCANNER_ANALYSIS_VERSION } from './scanner.prompt.js'
+import { SCANNER_ANALYSIS_VERSION, SCANNER_ANALYSIS_VERSION_V4 } from './scanner.prompt.js'
 import { visionAnalysisSchema } from './scanner.schemas.js'
-import { analyzePhoto } from './scanner.service.js'
+import { analyzePhoto, scannerCacheVersion } from './scanner.service.js'
 
 const USER = '11111111-1111-1111-1111-111111111111'
 const IMG = 'data:image/jpeg;base64,AAAA'
@@ -516,5 +516,105 @@ describe('alternativas fora do formato não derrubam a análise (C8)', () => {
     expect(JSON.parse(JSON.stringify(sent))).toEqual(
       JSON.parse(JSON.stringify(zodResponseFormat(visionAnalysisSchema, 'food_analysis'))),
     )
+  })
+})
+
+describe('configuração de prompt e raciocínio da visão', () => {
+  it('env: padrões v3/low, vazio vale ausente e valores inválidos falham', () => {
+    const base = { ...process.env, OPENAI_VISION_PROMPT: '', OPENAI_VISION_REASONING_EFFORT: '' }
+    const parsed = envSchema.parse(base)
+    expect(parsed.OPENAI_VISION_PROMPT).toBe('v3')
+    expect(parsed.OPENAI_VISION_REASONING_EFFORT).toBe('low')
+    expect(envSchema.safeParse({ ...base, OPENAI_VISION_PROMPT: 'v5' }).success).toBe(false)
+    expect(envSchema.safeParse({ ...base, OPENAI_VISION_REASONING_EFFORT: 'max' }).success).toBe(
+      false,
+    )
+  })
+
+  it('v3 + low mantém exatamente as chaves legadas', () => {
+    expect(scannerCacheVersion('v3', 'low', 'low')).toBe('items-weight-alt-v3')
+    expect(scannerCacheVersion('v3', 'high', 'low')).toBe('items-weight-alt-v3:high')
+  })
+
+  it('v3 com outro esforço ganha sufixo e não colide com a chave legada', () => {
+    expect(scannerCacheVersion('v3', 'high', 'medium')).toBe(
+      'items-weight-alt-v3:high:effort-medium',
+    )
+    expect(scannerCacheVersion('v3', 'low', 'high')).toBe('items-weight-alt-v3:effort-high')
+    expect(scannerCacheVersion('v3', 'high', 'medium')).not.toBe(
+      scannerCacheVersion('v3', 'high', 'low'),
+    )
+  })
+
+  it('v4 + high + medium difere de v4 + high + low', () => {
+    expect(scannerCacheVersion('v4', 'high', 'medium')).toBe(
+      `${SCANNER_ANALYSIS_VERSION_V4}:high:medium`,
+    )
+    expect(scannerCacheVersion('v4', 'high', 'medium')).not.toBe(
+      scannerCacheVersion('v4', 'high', 'low'),
+    )
+  })
+
+  it('as 12 combinações geram 12 chaves distintas', () => {
+    const keys = new Set<string>()
+    for (const p of ['v3', 'v4'] as const)
+      for (const d of ['low', 'high'] as const)
+        for (const e of ['low', 'medium', 'high'] as const)
+          keys.add(scannerCacheVersion(p, d, e))
+    expect(keys.size).toBe(12)
+  })
+
+  it('com os padrões, o hash consultado no cache é o legado', async () => {
+    const fake = fakeFastify([], {
+      parse: async () => ({ choices: [{ message: { parsed: analysis } }] }),
+    })
+    await analyzePhoto(fake.fastify, IMG, null)
+    const lookup = fake.calls.find((c) => c.sql.includes('FROM scan_cache'))
+    const legacy = createHash('sha256')
+      .update(`${SCANNER_ANALYSIS_VERSION}:high:${IMG}`)
+      .digest('hex')
+    expect(lookup?.params[0]).toBe(legacy)
+  })
+
+  it('reasoning_effort e max_tokens seguem a configuração', async () => {
+    const previous = env.OPENAI_VISION_REASONING_EFFORT
+    try {
+      for (const [effort, max] of [
+        ['low', 4000],
+        ['medium', 8000],
+        ['high', 12000],
+      ] as const) {
+        env.OPENAI_VISION_REASONING_EFFORT = effort
+        const { fastify, openaiCalls } = fakeFastify([], {
+          parse: async () => ({ choices: [{ message: { parsed: analysis } }] }),
+        })
+        await analyzePhoto(fastify, IMG, null)
+        expect(openaiCalls[0].params).toMatchObject({ reasoning_effort: effort, max_tokens: max })
+      }
+    } finally {
+      env.OPENAI_VISION_REASONING_EFFORT = previous
+    }
+  })
+
+  it('finish_reason length vira 502 VISION_ERROR (stage response) sem gravar cache', async () => {
+    const parses = [
+      async () => ({ choices: [{ finish_reason: 'length', message: { parsed: analysis } }] }),
+      async () => {
+        throw new LengthFinishReasonError()
+      },
+    ]
+    for (const parse of parses) {
+      const { fastify, calls } = fakeFastify([], { parse })
+      const logError = vi.spyOn(fastify.log, 'error')
+      await expect(analyzePhoto(fastify, IMG, null)).rejects.toMatchObject({
+        statusCode: 502,
+        code: 'VISION_ERROR',
+      })
+      expect(logError).toHaveBeenCalledWith(
+        { stage: 'response', upstreamStatus: null },
+        'Erro ao analisar foto via Vision',
+      )
+      expect(calls.some((c) => c.sql.includes('INSERT INTO scan_cache'))).toBe(false)
+    }
   })
 })
