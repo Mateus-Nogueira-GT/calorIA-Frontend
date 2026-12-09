@@ -30,6 +30,8 @@ AI_MODEL_SMOKE=1 SCANNER_EVAL_VARIANTS=v3-low,v4-low,v4-medium npx tsx scripts/r
 
 ## Recomendação
 
-Não medido: conjunto de pratos pesados ainda não montado. Padrão mantido: OPENAI_VISION_PROMPT=v3, OPENAI_VISION_REASONING_EFFORT=low.
+Não executado: a rodada de aceite (passo 4) depende do conjunto de pratos pesados e de autorização de custo. Padrão mantido: OPENAI_VISION_PROMPT=v3, OPENAI_VISION_REASONING_EFFORT=low.
+
+O runner usa timeout de cliente de 50 s, sem novas tentativas; timeout conta como erro técnico, então observe isso no `v4-medium`.
 
 A troca é feita nas variáveis de ambiente da Vercel e inicia cache frio para a nova combinação (a chave de cache inclui prompt, detalhe e esforço).

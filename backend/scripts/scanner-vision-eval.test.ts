@@ -10,6 +10,7 @@ import {
   VISION_SYSTEM_PROMPT,
   VISION_SYSTEM_PROMPT_V4,
 } from '../src/modules/scanner/scanner.prompt.js'
+import { env } from '../src/shared/env.js'
 import {
   detailVariant,
   evaluatePhotos,
@@ -341,12 +342,20 @@ describe('variantes de prompt e raciocínio', () => {
     request.messages.filter(({ role }) => role === 'system')
 
   it('variante v4-medium envia prompt v4, reasoning medium e max_tokens 8000', async () => {
-    const { request } = await capture('v4-medium')
-    expect(systemMessages(request)).toEqual([{ role: 'system', content: VISION_SYSTEM_PROMPT_V4 }])
-    expect(request.reasoning_effort).toBe('medium')
-    expect(request.max_tokens).toBe(8000)
-    expect(JSON.stringify(request.response_format)).toContain('scaleReference')
-    expect(JSON.stringify(request)).toContain('"detail":"high"')
+    const previous = env.OPENAI_VISION_DETAIL
+    env.OPENAI_VISION_DETAIL = 'low'
+    try {
+      const { request } = await capture('v4-medium')
+      expect(systemMessages(request)).toEqual([
+        { role: 'system', content: VISION_SYSTEM_PROMPT_V4 },
+      ])
+      expect(request.reasoning_effort).toBe('medium')
+      expect(request.max_tokens).toBe(8000)
+      expect(JSON.stringify(request.response_format)).toContain('scaleReference')
+      expect(JSON.stringify(request)).toContain('"detail":"low"')
+    } finally {
+      env.OPENAI_VISION_DETAIL = previous
+    }
   })
 
   it('v4-low envia prompt v4 com reasoning low e max_tokens 4000', async () => {
@@ -365,12 +374,22 @@ describe('variantes de prompt e raciocínio', () => {
     expect(JSON.stringify(request.response_format)).not.toContain('scaleReference')
   })
 
-  it('resposta v4 com scaleReference passa pelo analyzePhoto como comida', async () => {
-    const { results } = await capture(
-      'v4-medium',
-      completion([{ ...food, scaleReference: 'prato' }]),
-    )
-    expect(results[0].attempts['v4-medium'].outcome).toBe('food')
+  it('resposta v4 com scaleReference passa pelo analyzePhoto como comida (leitura v3 e v4)', async () => {
+    const previous = env.OPENAI_VISION_PROMPT
+    try {
+      for (const readPrompt of ['v3', 'v4'] as const) {
+        env.OPENAI_VISION_PROMPT = readPrompt
+        const { results } = await capture(
+          'v4-medium',
+          completion([{ ...food, scaleReference: 'prato' }]),
+        )
+        const attempt = results[0].attempts['v4-medium']
+        expect(attempt.outcome).toBe('food')
+        expect(attempt.predicted).toHaveLength(1)
+      }
+    } finally {
+      env.OPENAI_VISION_PROMPT = previous
+    }
   })
 
   it('recusa requisição sem exatamente uma mensagem de sistema', () => {

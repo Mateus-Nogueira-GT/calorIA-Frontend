@@ -95,20 +95,23 @@ const configVariants: Record<string, { prompt: VisionPrompt; effort: VisionEffor
   'v4-medium': { prompt: 'v4', effort: 'medium' },
 }
 
-/** Troca prompt, schema, esforço e teto de saída; o detalhe da imagem fica como configurado. */
+/**
+ * Troca prompt, schema, esforço e teto de saída; o detalhe da imagem fica como configurado.
+ * A resposta é lida pelo schema de env.OPENAI_VISION_PROMPT (analyzePhoto não muda). Os dois
+ * schemas de leitura só diferem em scaleReference, que o avaliador não lê: métricas idênticas.
+ */
 function configVariant(name: string): Variant {
   const { prompt, effort } = configVariants[name]
   return {
     name,
     apply: (params) => {
       const { systemPrompt, ...options } = visionRequestOptions(prompt, effort)
-      const request = params as ChatCompletionCreateParamsNonStreaming
-      if (request.messages.filter(({ role }) => role === 'system').length !== 1)
+      if (params.messages.filter(({ role }) => role === 'system').length !== 1)
         throw new Error('Esperada uma mensagem de sistema por chamada do scanner')
-      const messages = request.messages.map((message) =>
+      const messages = params.messages.map((message) =>
         message.role === 'system' ? { ...message, content: systemPrompt } : message,
       )
-      return { ...request, ...options, messages }
+      return { ...params, ...options, messages }
     },
   }
 }
