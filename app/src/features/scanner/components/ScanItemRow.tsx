@@ -36,11 +36,11 @@ type DraftState = Record<string, string>;
 /** Linha de leitura: macros por extenso; fibra só quando existe o dado. */
 export function macroSummary(item: ScanItem): string {
   const parts = [
-    `Proteína ${roundScanAmount(item.protein)}g`,
-    `Carboidratos ${roundScanAmount(item.carbs)}g`,
-    `Gordura ${roundScanAmount(item.fat)}g`,
+    `Proteína ${formatNumber(item.protein)} g`,
+    `Carboidratos ${formatNumber(item.carbs)} g`,
+    `Gordura ${formatNumber(item.fat)} g`,
   ];
-  if (item.fiber != null) parts.push(`Fibra ${roundScanAmount(item.fiber)}g`);
+  if (item.fiber != null) parts.push(`Fibra ${formatNumber(item.fiber)} g`);
   return parts.join(' · ');
 }
 

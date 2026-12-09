@@ -82,6 +82,23 @@ describe('useScannerStore', () => {
     expect(useScannerStore.getState().items.map((i) => i.id)).toEqual(['2']);
   });
 
+  it('restoreItem devolve o item removido à mesma posição, uma vez só', () => {
+    useScannerStore.setState({ items: [item('1'), item('2'), item('3')] });
+    const removed = useScannerStore.getState().items[1];
+    useScannerStore.getState().removeItem('2');
+    useScannerStore.getState().restoreItem(removed, 1);
+    useScannerStore.getState().restoreItem(removed, 1);
+    expect(useScannerStore.getState().items.map((i) => i.id)).toEqual(['1', '2', '3']);
+  });
+
+  it('restoreItem com peso inválido volta a bloquear o salvamento', () => {
+    useScannerStore.setState({ items: [item('1')], invalidWeightIds: [] });
+    useScannerStore.getState().restoreItem({ ...item('2'), weightGrams: 0 }, 5);
+    expect(useScannerStore.getState().items.map((i) => i.id)).toEqual(['1', '2']);
+    expect(useScannerStore.getState().invalidWeightIds).toEqual(['2']);
+    useScannerStore.setState({ invalidWeightIds: [] });
+  });
+
   it('addManualItem adiciona item em branco', () => {
     useScannerStore.getState().addManualItem();
     expect(useScannerStore.getState().items).toHaveLength(1);
