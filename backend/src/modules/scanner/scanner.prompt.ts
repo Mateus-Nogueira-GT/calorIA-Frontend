@@ -17,3 +17,12 @@ Receberá a foto de um prato, refeição ou recipiente de comida.
 - alternatives: se a identidade do item for ambígua na foto (ex.: salmão × carne suína, carne bovina × suína, frango × peixe empanado, arroz branco × integral, purê de batata × mandioquinha), liste até 2 outros alimentos plausíveis com name, calories, protein, carbs, fat e fiber para o MESMO weightGrams do item. Se tiver certeza, alternatives = []. Não liste variações irrelevantes do mesmo alimento.
 - Se NÃO houver comida, retorne is_food=false e items=[].
 - Baseie-se em alimentos brasileiros comuns. Não invente alimentos não visíveis.`
+
+export const VISION_SYSTEM_PROMPT_V4 = `${VISION_SYSTEM_PROMPT}
+
+## PESO
+- Ache a referência de escala mais confiável visível e preencha scaleReference com um destes valores literais: \`prato\`, \`talher\`, \`copo\`, \`embalagem\`, \`mao\`, \`recipiente\`, \`nenhuma\` (sempre sem acento). Medidas típicas no Brasil: prato raso de 24–27 cm, prato de sobremesa de 18–20 cm, garfo de cerca de 19 cm, colher de sopa de cerca de 16 cm, copo americano de 190 ml, lata de 350 ml.
+- Estime a área ocupada e a altura de cada item em relação à referência, e depois o volume em cm³ ou ml.
+- Converta o volume em gramas pela densidade típica do alimento preparado. Grão solto, como arroz, é menos denso que purê ou carne.
+- Sem referência, use scaleReference = \`nenhuma\` e confidence de no máximo 0,6.
+- Não arredonde para 100, 150 ou 200 g por padrão: informe o valor estimado.`

@@ -5,8 +5,13 @@ import { parseChatCompletion } from 'openai/lib/parser.js'
 import { describe, expect, it, vi } from 'vitest'
 import { env, envSchema } from '../../shared/env.js'
 import { fakeFastify } from '../../shared/testing/fake-fastify.js'
-import { SCANNER_ANALYSIS_VERSION, SCANNER_ANALYSIS_VERSION_V4 } from './scanner.prompt.js'
-import { visionAnalysisSchema } from './scanner.schemas.js'
+import {
+  SCANNER_ANALYSIS_VERSION,
+  SCANNER_ANALYSIS_VERSION_V4,
+  VISION_SYSTEM_PROMPT,
+  VISION_SYSTEM_PROMPT_V4,
+} from './scanner.prompt.js'
+import { visionAnalysisReadSchemaV4, visionAnalysisSchema } from './scanner.schemas.js'
 import { analyzePhoto, scannerCacheVersion } from './scanner.service.js'
 
 const USER = '11111111-1111-1111-1111-111111111111'
@@ -614,6 +619,111 @@ describe('configuração de prompt e raciocínio da visão', () => {
         'Erro ao analisar foto via Vision',
       )
       expect(calls.some((c) => c.sql.includes('INSERT INTO scan_cache'))).toBe(false)
+    }
+  })
+})
+
+describe('prompt v4 e scaleReference', () => {
+  const sentFormat = (params: unknown) =>
+    (params as { response_format: { json_schema: { schema: Record<string, unknown> } } })
+      .response_format.json_schema.schema
+  const sentSystem = (params: unknown) =>
+    (params as { messages: { role: string; content: string }[] }).messages[0]
+  const v4Analysis = { ...analysis, scaleReference: 'prato' }
+
+  it('v3 + low (padrões): prompt, schema, max_tokens e esforço idênticos aos atuais', async () => {
+    const { fastify, openaiCalls } = fakeFastify([], {
+      parse: async () => ({ choices: [{ message: { parsed: analysis } }] }),
+    })
+    await analyzePhoto(fastify, IMG, null)
+    const params = openaiCalls[0].params as Record<string, unknown>
+    expect(sentSystem(params)).toEqual({ role: 'system', content: VISION_SYSTEM_PROMPT })
+    expect(params.response_format).toEqual(zodResponseFormat(visionAnalysisSchema, 'food_analysis'))
+    expect(params.max_tokens).toBe(4000)
+    expect(params.reasoning_effort).toBe('low')
+    expect(JSON.stringify(sentFormat(params))).not.toContain('scaleReference')
+  })
+
+  it('v4 envia o schema com scaleReference (obrigatório) e o prompt v4', async () => {
+    const previous = env.OPENAI_VISION_PROMPT
+    try {
+      env.OPENAI_VISION_PROMPT = 'v4'
+      const { fastify, openaiCalls } = fakeFastify([], {
+        parse: async () => ({ choices: [{ message: { parsed: v4Analysis } }] }),
+      })
+      await analyzePhoto(fastify, IMG, null)
+      const schema = sentFormat(openaiCalls[0].params) as {
+        properties: Record<string, unknown>
+        required: string[]
+      }
+      expect(schema.properties.scaleReference).toBeDefined()
+      expect(schema.required).toContain('scaleReference')
+      expect(JSON.stringify(schema.properties.scaleReference)).toContain('nenhuma')
+      expect(sentSystem(openaiCalls[0].params).content).toBe(VISION_SYSTEM_PROMPT_V4)
+    } finally {
+      env.OPENAI_VISION_PROMPT = previous
+    }
+  })
+
+  it('v4 + effort medium envia reasoning_effort medium, max_tokens 8000 e prompt v4', async () => {
+    const previousPrompt = env.OPENAI_VISION_PROMPT
+    const previousEffort = env.OPENAI_VISION_REASONING_EFFORT
+    try {
+      env.OPENAI_VISION_PROMPT = 'v4'
+      env.OPENAI_VISION_REASONING_EFFORT = 'medium'
+      const { fastify, openaiCalls } = fakeFastify([], {
+        parse: async () => ({ choices: [{ message: { parsed: v4Analysis } }] }),
+      })
+      await analyzePhoto(fastify, IMG, null)
+      const params = openaiCalls[0].params as Record<string, unknown>
+      expect(params).toMatchObject({ reasoning_effort: 'medium', max_tokens: 8000 })
+      expect(sentSystem(params).content).toBe(VISION_SYSTEM_PROMPT_V4)
+    } finally {
+      env.OPENAI_VISION_PROMPT = previousPrompt
+      env.OPENAI_VISION_REASONING_EFFORT = previousEffort
+    }
+  })
+
+  it('resposta v4 sem scaleReference ou com valor fora da lista é aceita', async () => {
+    const previous = env.OPENAI_VISION_PROMPT
+    try {
+      env.OPENAI_VISION_PROMPT = 'v4'
+      for (const parsed of [analysis, { ...analysis, scaleReference: 'mão' }]) {
+        const { fastify } = fakeFastify([], {
+          parse: async () => ({ choices: [{ message: { parsed } }] }),
+        })
+        const r = await analyzePhoto(fastify, IMG, null)
+        expect(r.items[0].name).toBe('Arroz e feijão')
+      }
+    } finally {
+      env.OPENAI_VISION_PROMPT = previous
+    }
+  })
+
+  it('schema de leitura v4: ausente ou inválido vira nenhuma', () => {
+    expect(visionAnalysisReadSchemaV4.parse(analysis).scaleReference).toBe('nenhuma')
+    expect(
+      visionAnalysisReadSchemaV4.parse({ ...analysis, scaleReference: 'mão' }).scaleReference,
+    ).toBe('nenhuma')
+    expect(
+      visionAnalysisReadSchemaV4.parse({ ...analysis, scaleReference: 'copo' }).scaleReference,
+    ).toBe('copo')
+  })
+
+  it('scaleReference não aparece na resposta nem no cache gravado', async () => {
+    const previous = env.OPENAI_VISION_PROMPT
+    try {
+      env.OPENAI_VISION_PROMPT = 'v4'
+      const { fastify, calls } = fakeFastify([], {
+        parse: async () => ({ choices: [{ message: { parsed: v4Analysis } }] }),
+      })
+      const r = await analyzePhoto(fastify, IMG, null)
+      expect(JSON.stringify(r)).not.toContain('scaleReference')
+      const write = calls.find((c) => c.sql.includes('INSERT INTO scan_cache'))
+      expect(write).toBeDefined()
+      expect(JSON.stringify(write?.params)).not.toContain('scaleReference')
+    } finally {
+      env.OPENAI_VISION_PROMPT = previous
     }
   })
 })

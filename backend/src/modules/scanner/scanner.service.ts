@@ -16,7 +16,9 @@ import {
   type VisionAnalysis,
   scanItemSchema,
   visionAnalysisReadSchema,
+  visionAnalysisReadSchemaV4,
   visionAnalysisSchema,
+  visionAnalysisSchemaV4,
   visionItemSchema,
 } from './scanner.schemas.js'
 
@@ -24,6 +26,7 @@ import {
   SCANNER_ANALYSIS_VERSION,
   SCANNER_ANALYSIS_VERSION_V4,
   VISION_SYSTEM_PROMPT,
+  VISION_SYSTEM_PROMPT_V4,
 } from './scanner.prompt.js'
 
 const cacheSchema = z.discriminatedUnion('notFood', [
@@ -138,6 +141,8 @@ export function scannerCacheVersion(
  */
 const { type, json_schema } = zodResponseFormat(visionAnalysisSchema, 'food_analysis')
 const VISION_RESPONSE_FORMAT = { type, json_schema }
+const v4Format = zodResponseFormat(visionAnalysisSchemaV4, 'food_analysis')
+const VISION_RESPONSE_FORMAT_V4 = { type: v4Format.type, json_schema: v4Format.json_schema }
 
 /**
  * Analisa a foto de um prato via OpenAI Vision e retorna a estimativa nutricional.
@@ -172,6 +177,7 @@ async function analyzePhotoCore(
   const detail = env.OPENAI_VISION_DETAIL
   const effort = env.OPENAI_VISION_REASONING_EFFORT
   // Preserva o cache de low para rollback. High tem chave própria, inclusive para rejeições.
+  const isV4 = env.OPENAI_VISION_PROMPT === 'v4'
   const cacheVersion = scannerCacheVersion(env.OPENAI_VISION_PROMPT, detail, effort)
   const hash = createHash('sha256').update(`${cacheVersion}:${imageDataUrl}`).digest('hex')
   const cached = await readCache(fastify, hash)
@@ -189,7 +195,7 @@ async function analyzePhotoCore(
       // I5.2: fallbacks do OpenRouter (spread não dispara excess-property check).
       ...buildModelsField(env.OPENAI_VISION_MODEL, env.OPENAI_FALLBACK_MODELS),
       messages: [
-        { role: 'system', content: VISION_SYSTEM_PROMPT },
+        { role: 'system', content: isV4 ? VISION_SYSTEM_PROMPT_V4 : VISION_SYSTEM_PROMPT },
         {
           role: 'user',
           content: [
@@ -198,7 +204,7 @@ async function analyzePhotoCore(
           ],
         },
       ],
-      response_format: VISION_RESPONSE_FORMAT,
+      response_format: isV4 ? VISION_RESPONSE_FORMAT_V4 : VISION_RESPONSE_FORMAT,
       // GPT-5 (reasoning + visão): sem temperature custom e com teto folgado pra
       // os reasoning tokens não estourarem antes do JSON da análise.
       max_tokens: MAX_TOKENS_BY_EFFORT[effort],
@@ -219,7 +225,7 @@ async function analyzePhotoCore(
       throw new Error('Resposta da visão truncada (finish_reason length)')
     const parsed = completion.choices[0].message.parsed
     if (!parsed) throw new Error('OpenAI retornou análise vazia')
-    analysis = visionAnalysisReadSchema.parse(parsed)
+    analysis = (isV4 ? visionAnalysisReadSchemaV4 : visionAnalysisReadSchema).parse(parsed)
     if (analysis.is_food && analysis.items.length === 0) throw new Error('Análise sem alimentos')
   } catch (err) {
     // O SDK lança isto no parse, antes de `stage` mudar: também é falha de resposta.
