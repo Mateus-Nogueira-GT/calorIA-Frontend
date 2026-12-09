@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
-import { APIError, LengthFinishReasonError } from 'openai/error.js'
+import { APIError } from 'openai/error.js'
 import { zodResponseFormat } from 'openai/helpers/zod.js'
 import { z } from 'zod'
 import { buildModelsField, checkDailyQuota, logAiUsage } from '../../shared/ai-usage.js'
@@ -285,7 +285,9 @@ async function analyzePhotoCore(
   let analysis: VisionAnalysisWithReference
   let stage: 'provider' | 'response' = 'provider'
   try {
-    const completion = await fastify.openai.beta.chat.completions.parse({
+    // `create`, não `beta...parse`: o parse do SDK lança LengthFinishReasonError antes de
+    // devolver a resposta, e os tokens de uma resposta truncada sumiam de ai_usage (e da quota).
+    const completion = await fastify.openai.chat.completions.create({
       model: env.OPENAI_VISION_MODEL,
       // I5.2: fallbacks do OpenRouter (spread não dispara excess-property check).
       ...buildModelsField(env.OPENAI_VISION_MODEL, env.OPENAI_FALLBACK_MODELS),
@@ -318,8 +320,9 @@ async function analyzePhotoCore(
     // Resposta cortada pelo teto de tokens nunca vira resultado parcial.
     if (completion.choices[0]?.finish_reason === 'length')
       throw new Error('Resposta da visão truncada (finish_reason length)')
-    const parsed = completion.choices[0].message.parsed
-    if (!parsed) throw new Error('OpenAI retornou análise vazia')
+    const content = completion.choices[0]?.message?.content
+    if (!content) throw new Error('OpenAI retornou análise vazia')
+    const parsed: unknown = JSON.parse(content)
     analysis = (
       reference
         ? visionAnalysisReadSchemaWithReference
@@ -329,8 +332,6 @@ async function analyzePhotoCore(
     ).parse(parsed)
     if (analysis.is_food && analysis.items.length === 0) throw new Error('Análise sem alimentos')
   } catch (err) {
-    // O SDK lança isto no parse, antes de `stage` mudar: também é falha de resposta.
-    if (err instanceof LengthFinishReasonError) stage = 'response'
     // Erros do SDK podem incluir cabeçalhos e conteúdo devolvido pelo provedor.
     fastify.log.error(
       { stage, upstreamStatus: err instanceof APIError ? (err.status ?? null) : null },

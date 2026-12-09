@@ -642,3 +642,53 @@ describe('campos da tabela ao trocar de alimento', () => {
     expect(current().nutritionSource).toBeUndefined();
   });
 });
+
+describe('medida caseira ao voltar para o alimento reconhecido', () => {
+  const tableItem = {
+    id: 't1',
+    name: 'Arroz cozido',
+    calories: 128,
+    protein: 2.5,
+    carbs: 28,
+    fat: 0.2,
+    fiber: 1.6,
+    weightGrams: 100,
+    confidence: 0.9,
+    nutritionSource: 'table' as const,
+    householdMeasure: { label: 'colher de servir', grams: 45 },
+    alternatives: [
+      { name: 'Macarrão cozido', calories: 150, protein: 5, carbs: 30, fat: 1, fiber: 1 },
+    ],
+  };
+  const current = () => useScannerStore.getState().items[0];
+  beforeEach(async () => {
+    useScannerStore.setState({ image: null, items: [], isAnalyzing: false, error: null });
+    scannerService.analyzePhoto.mockResolvedValue({
+      items: [tableItem],
+      acknowledge: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    });
+    await useScannerStore.getState().analyze('data:image/jpeg;base64,AAA');
+  });
+
+  it('corrigir digitação no nome (apaga e redigita a última letra) mantém a medida', () => {
+    useScannerStore.getState().updateItem('t1', { name: 'Arroz cozid' });
+    useScannerStore.getState().updateItem('t1', { name: 'Arroz cozido' });
+    expect(current().name).toBe('Arroz cozido');
+    expect(current().householdMeasure).toEqual({ label: 'colher de servir', grams: 45 });
+  });
+
+  it('trocar para a alternativa e voltar ao original restaura a medida', () => {
+    useScannerStore.getState().chooseAlternative('t1', 0);
+    useScannerStore.getState().chooseAlternative('t1', 0);
+    expect(current().name).toBe('Arroz cozido');
+    expect(current().householdMeasure).toEqual({ label: 'colher de servir', grams: 45 });
+    expect(current().nutritionSource).toBe('table');
+  });
+
+  it('escolher a alternativa e digitar o nome original não restaura: os valores são da alternativa', () => {
+    useScannerStore.getState().chooseAlternative('t1', 0);
+    useScannerStore.getState().updateItem('t1', { name: 'Arroz cozido' });
+    expect(current().householdMeasure).toBeUndefined();
+    expect(current().nutritionSource).toBe('ai');
+  });
+});

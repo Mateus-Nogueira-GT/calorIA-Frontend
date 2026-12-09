@@ -119,3 +119,30 @@ export function toolCompletion(args: Record<string, unknown>, name = 'collect_di
     usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
   }
 }
+
+/**
+ * Converte um handler que devolve `message.parsed` (formato do `beta...parse`) no formato
+ * de `chat.completions.create`: `message.content` com o JSON. Para quem chama `create` e
+ * faz o parse por conta própria (scanner).
+ */
+export function parsedAsContent(
+  handler: (params: unknown) => Promise<unknown>,
+): (params: unknown) => Promise<unknown> {
+  return async (params) => {
+    const r = (await handler(params)) as {
+      choices?: { message?: { parsed?: unknown; content?: unknown } }[]
+    } | null
+    if (!r?.choices) return r
+    return {
+      ...r,
+      choices: r.choices.map((c) => {
+        if (!c.message || !('parsed' in c.message)) return c
+        const { parsed, ...message } = c.message
+        return {
+          ...c,
+          message: { ...message, content: parsed == null ? null : JSON.stringify(parsed) },
+        }
+      }),
+    }
+  }
+}

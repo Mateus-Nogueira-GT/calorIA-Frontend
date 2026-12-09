@@ -93,9 +93,11 @@ export function PortionAdjuster({
     const { label, grams } = householdMeasure;
     // Peso fora do múltiplo: parte da meia medida mais próxima.
     const nearestHalf = Math.round((weightGrams / grams) * 2) / 2;
-    const current = measureText(nearestHalf < 0.5 ? 0.5 : nearestHalf, label);
-    const offGrid = Math.abs(weightGrams - nearestHalf * grams) > 0.05;
-    const upQty = nearestHalf + 0.5;
+    // Abaixo de ¼ da medida o texto mostra "≈ ½": o "+" parte do que está na tela.
+    const shown = Math.max(nearestHalf, 0.5);
+    const current = measureText(shown, label);
+    const offGrid = Math.abs(weightGrams - shown * grams) > 0.05;
+    const upQty = shown + 0.5;
     const downQty = Math.max(nearestHalf - 0.5, 0.5);
     const upGrams = roundScanAmount(upQty * grams);
     const downGrams = roundScanAmount(downQty * grams);

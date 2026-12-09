@@ -1,10 +1,19 @@
 import { createHash } from 'node:crypto'
-import { APIError, LengthFinishReasonError } from 'openai/error.js'
+import { APIError } from 'openai/error.js'
 import { zodResponseFormat } from 'openai/helpers/zod.js'
-import { parseChatCompletion } from 'openai/lib/parser.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { env, envSchema } from '../../shared/env.js'
-import { fakeFastify } from '../../shared/testing/fake-fastify.js'
+import {
+  type DbRoute,
+  type OpenAiHandlers,
+  fakeFastify as baseFakeFastify,
+  parsedAsContent,
+} from '../../shared/testing/fake-fastify.js'
+
+// O serviço chama `chat.completions.create` e lê `message.content`; os mocks deste arquivo
+// descrevem a análise em `message.parsed` e são convertidos aqui.
+const fakeFastify = (routes: DbRoute[] = [], { parse, ...rest }: OpenAiHandlers = {}) =>
+  baseFakeFastify(routes, parse ? { ...rest, chatCreate: parsedAsContent(parse) } : rest)
 import {
   SCANNER_ANALYSIS_VERSION,
   SCANNER_ANALYSIS_VERSION_V4,
@@ -503,26 +512,22 @@ describe('alternativas fora do formato não derrubam a análise (C8)', () => {
   })
 
   it('pelo caminho do SDK: o JSON do modelo é lido pelo schema tolerante, e o schema enviado não muda', async () => {
-    const { fastify, openaiCalls } = fakeFastify([], {
-      // Mesmo código do SDK em completions.parse: aplica o response_format à resposta.
-      parse: async (params) =>
-        parseChatCompletion(
+    const { fastify, openaiCalls } = baseFakeFastify([], {
+      // Resposta crua de chat.completions.create: o serviço faz o parse do content.
+      chatCreate: async () => ({
+        id: 'c',
+        object: 'chat.completion',
+        created: 0,
+        model: 'm',
+        choices: [
           {
-            id: 'c',
-            object: 'chat.completion',
-            created: 0,
-            model: 'm',
-            choices: [
-              {
-                index: 0,
-                finish_reason: 'stop',
-                logprobs: null,
-                message: { role: 'assistant', content: JSON.stringify(raw), refusal: null },
-              },
-            ],
+            index: 0,
+            finish_reason: 'stop',
+            logprobs: null,
+            message: { role: 'assistant', content: JSON.stringify(raw), refusal: null },
           },
-          params as Parameters<typeof parseChatCompletion>[1],
-        ),
+        ],
+      }),
     })
     const r = await analyzePhoto(fastify, IMG, USER)
     expect(r.items[0].alternatives?.map((a) => a.name)).toEqual(['Arroz integral', 'Quinoa'])
@@ -612,9 +617,6 @@ describe('configuração de prompt e raciocínio da visão', () => {
   it('finish_reason length vira 502 VISION_ERROR (stage response) sem gravar cache', async () => {
     const parses = [
       async () => ({ choices: [{ finish_reason: 'length', message: { parsed: analysis } }] }),
-      async () => {
-        throw new LengthFinishReasonError()
-      },
     ]
     for (const parse of parses) {
       const { fastify, calls } = fakeFastify([], { parse })
@@ -1108,5 +1110,29 @@ describe('nutrientes pela tabela de referência (Plano 3)', () => {
     expect(visionRequestOptions('v4', 'low', { foods: [], fingerprint: '' })).toEqual(
       visionRequestOptions('v4', 'low'),
     )
+  })
+})
+
+describe('truncamento', () => {
+  it('resposta truncada (finish_reason length) registra os tokens gastos em ai_usage', async () => {
+    const { fastify, calls } = baseFakeFastify([], {
+      chatCreate: async () => ({
+        choices: [
+          {
+            index: 0,
+            finish_reason: 'length',
+            message: { role: 'assistant', content: '{"is_food":tr' },
+          },
+        ],
+        usage: { prompt_tokens: 1500, completion_tokens: 4000, total_tokens: 5500 },
+      }),
+    })
+    await expect(analyzePhoto(fastify, IMG, USER)).rejects.toMatchObject({
+      statusCode: 502,
+      code: 'VISION_ERROR',
+    })
+    const usage = calls.find((c) => c.sql.includes('INSERT INTO ai_usage'))
+    expect(usage?.params).toContain(5500)
+    expect(calls.some((c) => c.sql.includes('INSERT INTO scan_cache'))).toBe(false)
   })
 })

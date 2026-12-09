@@ -225,3 +225,20 @@ describe('PortionAdjuster', () => {
     expect(onChangeWeight).toHaveBeenCalledWith(4500);
   });
 });
+
+describe('PortionAdjuster abaixo de ¼ da medida', () => {
+  it('mostra "≈ ½" e o "+" vai para 1 medida, não para ½ de novo', () => {
+    const onChangeWeight = jest.fn();
+    const { getByText, getByLabelText } = render(
+      <PortionAdjuster
+        weightGrams={10}
+        baseWeightGrams={10}
+        householdMeasure={colher}
+        onChangeWeight={onChangeWeight}
+      />,
+    );
+    getByText('≈ ½ colher de servir · 10 g');
+    fireEvent.press(getByLabelText('Aumentar para 1 colher de servir, 45 gramas'));
+    expect(onChangeWeight).toHaveBeenCalledWith(45);
+  });
+});

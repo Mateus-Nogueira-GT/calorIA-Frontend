@@ -207,7 +207,7 @@ async function runAttempt(
       ]
     : []
   const { fastify } = fakeFastify(routes, {
-    parse: async (params) => {
+    chatCreate: async (params) => {
       const request = variant.apply(params as ChatCompletionCreateParamsNonStreaming, reference)
       try {
         const completion = await ask(request)
