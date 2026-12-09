@@ -119,8 +119,10 @@ const scaleReferenceValues = [
 ] as const
 
 /** v4: referência de escala usada na estimativa de peso. Interna, nunca sai na API nem no cache. */
-export const visionAnalysisSchemaV4 = visionAnalysisSchema.extend({
+export const visionAnalysisSchemaV4 = z.object({
+  // Primeiro: o Structured Outputs gera na ordem do schema, então a referência vem antes dos pesos.
   scaleReference: z.enum(scaleReferenceValues),
+  ...visionAnalysisSchema.shape,
 })
 
 /** Campo interno: ausente (fallback do OpenRouter) ou fora da lista vira 'nenhuma', sem derrubar a análise. */

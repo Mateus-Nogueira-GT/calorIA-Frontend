@@ -176,7 +176,7 @@ async function analyzePhotoCore(
 
   const detail = env.OPENAI_VISION_DETAIL
   const effort = env.OPENAI_VISION_REASONING_EFFORT
-  // Preserva o cache de low para rollback. High tem chave própria, inclusive para rejeições.
+  // A chave vem de scannerCacheVersion (prompt, detalhe, esforço); v3 + low mantém as chaves legadas (rollback).
   const isV4 = env.OPENAI_VISION_PROMPT === 'v4'
   const cacheVersion = scannerCacheVersion(env.OPENAI_VISION_PROMPT, detail, effort)
   const hash = createHash('sha256').update(`${cacheVersion}:${imageDataUrl}`).digest('hex')

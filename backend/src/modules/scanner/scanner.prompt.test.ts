@@ -20,6 +20,12 @@ describe('prompt v4', () => {
     expect(VISION_SYSTEM_PROMPT_V4).toContain('Preparações misturadas')
   })
 
+  it('mapeia objetos para os valores do enum', () => {
+    for (const s of ['→ `embalagem`', '→ `recipiente`', '→ `talher`', '→ `copo`']) {
+      expect(VISION_SYSTEM_PROMPT_V4).toContain(s)
+    }
+  })
+
   it('traz as medidas de referência e a regra de confiança', () => {
     for (const s of ['24–27 cm', '18–20 cm', '19 cm', '16 cm', '190 ml', '350 ml', '0,6']) {
       expect(VISION_SYSTEM_PROMPT_V4).toContain(s)

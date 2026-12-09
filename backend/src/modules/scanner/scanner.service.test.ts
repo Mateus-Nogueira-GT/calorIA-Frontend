@@ -658,6 +658,7 @@ describe('prompt v4 e scaleReference', () => {
       }
       expect(schema.properties.scaleReference).toBeDefined()
       expect(schema.required).toContain('scaleReference')
+      expect(Object.keys(schema.properties)[0]).toBe('scaleReference')
       expect(JSON.stringify(schema.properties.scaleReference)).toContain('nenhuma')
       expect(sentSystem(openaiCalls[0].params).content).toBe(VISION_SYSTEM_PROMPT_V4)
     } finally {
