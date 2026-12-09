@@ -29,6 +29,7 @@ import friendsRoutes from './modules/friends/friends.routes.js'
 import notificationsRoutes from './modules/notifications/notifications.routes.js'
 import internalPushRoutes from './modules/push/internal-push.routes.js'
 import pushRoutes from './modules/push/push.routes.js'
+import referralsRoutes from './modules/referrals/referrals.routes.js'
 import scannerRoutes from './modules/scanner/scanner.routes.js'
 import asaasWebhookRoutes from './modules/subscriptions/asaas-webhook.routes.js'
 import creditPurchasesRoutes from './modules/subscriptions/credit-purchases.routes.js'
@@ -286,6 +287,7 @@ export async function buildApp() {
   // ─── Rotas ──────────────────────────────────────────────────────────────────
   await app.register(creditsRoutes, { prefix: '/credits' })
   await app.register(creditInvitesRoutes, { prefix: '/credit-invites' })
+  await app.register(referralsRoutes, { prefix: '/referrals' })
   await app.register(adminRoutes, { prefix: '/admin' })
   await app.register(authRoutes, { prefix: '/auth' })
   await app.register(usersRoutes, { prefix: '/users' })

@@ -370,4 +370,49 @@ async function resetReferralSchema(db: postgres.Sql) {
     await expect(redeemReferral(f, user, r.code)).rejects.toMatchObject(notFound)
     expect(await db`SELECT 1 FROM referral_codes WHERE user_id=${user}`).toHaveLength(0)
   })
+  it('GET /referrals/me: contagens, créditos e lista contra o banco real', async () => {
+    const Fastify = (await import('fastify')).default
+    const { default: fastifyJwt } = await import('@fastify/jwt')
+    const { default: routes } = await import('./referrals.routes.js')
+    const r = await newReferrer()
+    const rewarded = await newUser()
+    const capped = await newUser()
+    await redeemReferral(f, rewarded, r.code)
+    await redeemReferral(f, capped, r.code)
+    await db`UPDATE referrals SET referrer_rewarded=false WHERE referred_id=${capped}`
+    await db`UPDATE referrals SET created_at=now()-interval '1 day' WHERE referred_id=${capped}`
+    await db`UPDATE profiles SET full_name=NULL WHERE id=${capped}`
+    const other = await newReferrer()
+    await redeemReferral(f, await newUser(), other.code)
+    const { serializerCompiler, validatorCompiler } = await import('fastify-type-provider-zod')
+    const app = Fastify()
+    app.setValidatorCompiler(validatorCompiler)
+    app.setSerializerCompiler(serializerCompiler)
+    await app.register(fastifyJwt, { secret: 'test-secret' })
+    app.decorate('db', db)
+    await app.register(routes, { prefix: '/referrals' })
+    const res = await app.inject({
+      method: 'GET',
+      url: '/referrals/me',
+      headers: { authorization: `Bearer ${app.jwt.sign({ sub: r.id })}` },
+    })
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body).toMatchObject({
+      code: r.code,
+      monthlyCap: 20,
+      rewardedThisMonth: 1,
+      totals: { joined: 2, rewarded: 1, earnedCredits: 15 },
+    })
+    expect(
+      body.referrals.map((x: { firstName: string | null; rewarded: boolean }) => [
+        x.firstName,
+        x.rewarded,
+      ]),
+    ).toEqual([
+      ['Ana', true],
+      [null, false],
+    ])
+    await app.close()
+  })
 })
