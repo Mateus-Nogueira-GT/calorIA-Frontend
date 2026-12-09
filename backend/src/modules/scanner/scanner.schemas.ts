@@ -42,6 +42,13 @@ export const scanItemSchema = z.object({
    * MESMO peso. Vazio quando a IA tem certeza; ausente em resultados antigos.
    */
   alternatives: z.array(scanAlternativeSchema).max(2).optional(),
+  /**
+   * Plano 3: 'table' = calorias, macros e fibra da tabela de referência (TACO)
+   * × peso; 'ai' = valores do modelo. Ausente quando a tabela não está em uso.
+   */
+  nutritionSource: z.enum(['table', 'ai']).optional(),
+  /** Medida caseira do alimento da tabela (IBGE). Ausente sem tabela ou sem medida. */
+  householdMeasure: z.object({ label: z.string(), grams: z.number().positive() }).optional(),
 })
 
 // Alimentos distinguíveis têm itens próprios; preparação misturada pode ser um item.
@@ -128,6 +135,31 @@ export const visionAnalysisSchemaV4 = z.object({
 /** Campo interno: ausente (fallback do OpenRouter) ou fora da lista vira 'nenhuma', sem derrubar a análise. */
 export const visionAnalysisReadSchemaV4 = visionAnalysisReadSchema.extend({
   scaleReference: z.enum(scaleReferenceValues).catch('nenhuma'),
+})
+
+/**
+ * Plano 3: o item v4 ganha `referenceKey`, a chave da tabela de referência
+ * (ou null). Logo depois do nome: o modelo decide a identidade antes do peso.
+ */
+export function buildVisionAnalysisSchemaWithReference(keys: [string, ...string[]]) {
+  const { name, ...rest } = visionItemSchema.shape
+  const item = z.object({ name, referenceKey: z.enum(keys).nullable(), ...rest })
+  return visionAnalysisSchemaV4.extend({ items: z.array(item).max(20) })
+}
+
+/**
+ * Leitura com referência: `referenceKey` ausente (fallback) ou fora do formato
+ * vira null. Chave desconhecida passa como texto e o serviço a ignora.
+ */
+export const visionAnalysisReadSchemaWithReference = visionAnalysisReadSchemaV4.extend({
+  items: z
+    .array(
+      visionItemSchema.extend({
+        alternatives: readAlternativesSchema,
+        referenceKey: z.string().nullable().catch(null),
+      }),
+    )
+    .max(20),
 })
 
 // ─── Types ────────────────────────────────────────────────────────────────────

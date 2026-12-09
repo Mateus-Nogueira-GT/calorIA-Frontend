@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { APIError, LengthFinishReasonError } from 'openai/error.js'
 import { zodResponseFormat } from 'openai/helpers/zod.js'
 import { parseChatCompletion } from 'openai/lib/parser.js'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { env, envSchema } from '../../shared/env.js'
 import { fakeFastify } from '../../shared/testing/fake-fastify.js'
 import {
@@ -10,9 +10,18 @@ import {
   SCANNER_ANALYSIS_VERSION_V4,
   VISION_SYSTEM_PROMPT,
   VISION_SYSTEM_PROMPT_V4,
+  referencePromptSection,
 } from './scanner.prompt.js'
-import { visionAnalysisReadSchemaV4, visionAnalysisSchema } from './scanner.schemas.js'
-import { analyzePhoto, scannerCacheVersion } from './scanner.service.js'
+import { __resetReferenceFoodsCache, loadReferenceFoods } from './scanner.reference.js'
+import {
+  visionAnalysisReadSchemaV4,
+  visionAnalysisSchema,
+  visionAnalysisSchemaV4,
+} from './scanner.schemas.js'
+import { analyzePhoto, scannerCacheVersion, visionRequestOptions } from './scanner.service.js'
+
+// A tabela de referência fica em memória por 10 min: cada teste começa do zero.
+beforeEach(() => __resetReferenceFoodsCache())
 
 const USER = '11111111-1111-1111-1111-111111111111'
 const IMG = 'data:image/jpeg;base64,AAAA'
@@ -726,5 +735,348 @@ describe('prompt v4 e scaleReference', () => {
     } finally {
       env.OPENAI_VISION_PROMPT = previous
     }
+  })
+})
+
+describe('nutrientes pela tabela de referência (Plano 3)', () => {
+  const REF_ROWS = [
+    {
+      scanner_key: 'arroz_branco_cozido',
+      name: 'Arroz branco cozido',
+      calories: '128',
+      protein_g: '2.5',
+      carbs_g: '28.1',
+      fat_g: '0.2',
+      fiber_g: '1.6',
+      serving_label: 'colher de servir',
+      serving_size_g: '45',
+    },
+    {
+      scanner_key: 'feijao_carioca_cozido',
+      name: 'Feijão carioca cozido',
+      calories: '76',
+      protein_g: '4.8',
+      carbs_g: '13.6',
+      fat_g: '0.5',
+      fiber_g: '8.5',
+      serving_label: null,
+      serving_size_g: null,
+    },
+  ]
+  // information_schema primeiro: o texto dessa consulta também contém "foods".
+  const withReference = (extra: [string, unknown[] | (() => unknown[])][] = []) =>
+    [['information_schema', [{ n: 1 }]], ['FROM foods', REF_ROWS], ...extra] as [
+      string,
+      unknown[] | (() => unknown[]),
+    ][]
+  const item = (over: Record<string, unknown>) => ({
+    name: 'Arroz branco',
+    weightGrams: 250,
+    calories: 500,
+    protein: 10,
+    carbs: 110,
+    fat: 2,
+    fiber: 3,
+    confidence: 0.8,
+    alternatives: [],
+    ...over,
+  })
+  const refAnalysis = (items: Record<string, unknown>[]) => ({
+    scaleReference: 'prato',
+    is_food: true,
+    items,
+  })
+  const parseReturning = (parsed: unknown) => ({
+    parse: async () => ({ choices: [{ message: { parsed } }] }),
+  })
+  const sentSchema = (params: unknown) =>
+    (params as { response_format: { json_schema: { schema: Record<string, unknown> } } })
+      .response_format.json_schema.schema as {
+      properties: { items: { items: { properties: Record<string, unknown>; required: string[] } } }
+    }
+  const sentSystem = (params: unknown) =>
+    (params as { messages: { role: string; content: string }[] }).messages[0].content
+  const cacheWrite = (calls: { sql: string; params: unknown[] }[]) => {
+    const write = calls.find((c) => c.sql.includes('INSERT INTO scan_cache'))
+    return write ? JSON.parse(String(write.params[1])) : undefined
+  }
+
+  let previousPrompt: typeof env.OPENAI_VISION_PROMPT
+  beforeEach(() => {
+    previousPrompt = env.OPENAI_VISION_PROMPT
+    env.OPENAI_VISION_PROMPT = 'v4'
+    return () => {
+      env.OPENAI_VISION_PROMPT = previousPrompt
+    }
+  })
+
+  it('item com referenceKey válida usa a tabela × peso', async () => {
+    const { fastify, calls } = fakeFastify(
+      withReference(),
+      parseReturning(refAnalysis([item({ referenceKey: 'arroz_branco_cozido' })])),
+    )
+    const r = await analyzePhoto(fastify, IMG, null)
+    expect(r.items[0]).toMatchObject({
+      name: 'Arroz branco',
+      weightGrams: 250,
+      calories: 320,
+      protein: 6,
+      carbs: 70,
+      fat: 1,
+      fiber: 4,
+      confidence: 0.8,
+      uncertain: false,
+      alternatives: [],
+      nutritionSource: 'table',
+      householdMeasure: { label: 'colher de servir', grams: 45 },
+    })
+    expect(JSON.stringify(r)).not.toContain('referenceKey')
+    const written = cacheWrite(calls)
+    expect(written.version).toBe(3)
+    expect(written.items[0]).toMatchObject({
+      calories: 320,
+      nutritionSource: 'table',
+      householdMeasure: { label: 'colher de servir', grams: 45 },
+    })
+    expect(JSON.stringify(written)).not.toContain('referenceKey')
+  })
+
+  it('alimento da tabela sem medida caseira não ganha householdMeasure', async () => {
+    const { fastify } = fakeFastify(
+      withReference(),
+      parseReturning(
+        refAnalysis([
+          item({ name: 'Feijão', weightGrams: 100, referenceKey: 'feijao_carioca_cozido' }),
+        ]),
+      ),
+    )
+    const r = await analyzePhoto(fastify, IMG, null)
+    expect(r.items[0]).toMatchObject({ calories: 76, nutritionSource: 'table' })
+    expect(r.items[0]).not.toHaveProperty('householdMeasure')
+  })
+
+  it('referenceKey null mantém os valores do modelo com nutritionSource ai', async () => {
+    const { fastify } = fakeFastify(
+      withReference(),
+      parseReturning(refAnalysis([item({ referenceKey: null })])),
+    )
+    const r = await analyzePhoto(fastify, IMG, null)
+    expect(r.items[0]).toMatchObject({
+      calories: 500,
+      protein: 10,
+      carbs: 110,
+      fat: 2,
+      fiber: 3,
+      nutritionSource: 'ai',
+    })
+    expect(r.items[0]).not.toHaveProperty('householdMeasure')
+  })
+
+  it('referenceKey desconhecida é tratada como null', async () => {
+    for (const over of [{ referenceKey: 'feijoada' }, { referenceKey: 42 }, {}]) {
+      __resetReferenceFoodsCache()
+      const { fastify } = fakeFastify(withReference(), parseReturning(refAnalysis([item(over)])))
+      const r = await analyzePhoto(fastify, IMG, null)
+      expect(r.items[0]).toMatchObject({ calories: 500, nutritionSource: 'ai' })
+      expect(r.items[0]).not.toHaveProperty('householdMeasure')
+    }
+  })
+
+  it('o teto de kcal continua valendo para o valor da tabela', async () => {
+    const { fastify } = fakeFastify(
+      withReference(),
+      parseReturning(
+        refAnalysis([
+          item({ weightGrams: 4000, calories: 100, referenceKey: 'arroz_branco_cozido' }),
+        ]),
+      ),
+    )
+    const r = await analyzePhoto(fastify, IMG, null)
+    // 4 kg × 128 kcal/100 g = 5120 kcal; teto = max(3000, 4000 × 9) não corta.
+    expect(r.items[0]).toMatchObject({ calories: 5120, nutritionSource: 'table' })
+  })
+
+  it('sem referência carregada envia o schema v4 sem referenceKey e a mesma chave de cache do Plano 2', async () => {
+    const { fastify, calls, openaiCalls } = fakeFastify(
+      [['information_schema', [{ n: 0 }]]],
+      parseReturning({ ...analysis, scaleReference: 'prato' }),
+    )
+    const r = await analyzePhoto(fastify, IMG, null)
+    const params = openaiCalls[0].params
+    expect(params.response_format).toEqual(
+      zodResponseFormat(visionAnalysisSchemaV4, 'food_analysis'),
+    )
+    expect(JSON.stringify(params.response_format)).not.toContain('referenceKey')
+    expect(sentSystem(params)).toBe(VISION_SYSTEM_PROMPT_V4)
+    const lookup = calls.find((c) => c.sql.includes('FROM scan_cache'))
+    const plan2 = createHash('sha256')
+      .update(
+        `${scannerCacheVersion('v4', env.OPENAI_VISION_DETAIL, env.OPENAI_VISION_REASONING_EFFORT)}:${IMG}`,
+      )
+      .digest('hex')
+    expect(lookup?.params[0]).toBe(plan2)
+    expect(r.items[0]).not.toHaveProperty('nutritionSource')
+    expect(cacheWrite(calls).version).toBe(2)
+  })
+
+  it('v3 não consulta a tabela de referência', async () => {
+    env.OPENAI_VISION_PROMPT = 'v3'
+    const { fastify, calls } = fakeFastify(withReference(), parseReturning(analysis))
+    const r = await analyzePhoto(fastify, IMG, null)
+    expect(calls.some((c) => c.sql.includes('information_schema'))).toBe(false)
+    expect(r.items[0]).not.toHaveProperty('nutritionSource')
+  })
+
+  it('chave de cache inclui o fingerprint', async () => {
+    expect(scannerCacheVersion('v4', 'high', 'low', 'abc123def456')).toBe(
+      `${SCANNER_ANALYSIS_VERSION_V4}:high:low:ref-abc123def456`,
+    )
+    expect(scannerCacheVersion('v4', 'high', 'low', '')).toBe(
+      scannerCacheVersion('v4', 'high', 'low'),
+    )
+    expect(scannerCacheVersion('v3', 'low', 'low', '')).toBe(SCANNER_ANALYSIS_VERSION)
+
+    const { fastify, calls } = fakeFastify(
+      withReference(),
+      parseReturning(refAnalysis([item({ referenceKey: null })])),
+    )
+    await analyzePhoto(fastify, IMG, null)
+    const { fingerprint } = await loadReferenceFoods(fastify)
+    expect(fingerprint).not.toBe('')
+    const expected = createHash('sha256')
+      .update(
+        `${scannerCacheVersion('v4', env.OPENAI_VISION_DETAIL, env.OPENAI_VISION_REASONING_EFFORT, fingerprint)}:${IMG}`,
+      )
+      .digest('hex')
+    const lookup = calls.find((c) => c.sql.includes('FROM scan_cache'))
+    expect(lookup?.params[0]).toBe(expected)
+    expect(calls.find((c) => c.sql.includes('INSERT INTO scan_cache'))?.params[0]).toBe(expected)
+  })
+
+  it('cache version 2 do Plano 2 não é lido como version 3', async () => {
+    const v2Entry = {
+      version: 2,
+      notFood: false,
+      items: [
+        {
+          name: 'Arroz',
+          weightGrams: 250,
+          calories: 999,
+          protein: 1,
+          carbs: 1,
+          fat: 1,
+          fiber: null,
+          confidence: 0.9,
+          uncertain: false,
+        },
+      ],
+    }
+    const { fastify, openaiCalls, calls } = fakeFastify(
+      withReference([['FROM scan_cache', [{ result: v2Entry }]]]),
+      parseReturning(refAnalysis([item({ referenceKey: 'arroz_branco_cozido' })])),
+    )
+    const r = await analyzePhoto(fastify, IMG, null)
+    expect(openaiCalls).toHaveLength(1)
+    expect(r.items[0]).toMatchObject({ calories: 320, nutritionSource: 'table' })
+    expect(cacheWrite(calls).version).toBe(3)
+  })
+
+  it('cache version 3 é lido no caminho com referência, sem chamar a IA, e mantém os campos', async () => {
+    const v3Entry = {
+      version: 3,
+      notFood: false,
+      items: [
+        {
+          name: 'Arroz branco',
+          weightGrams: 250,
+          calories: 320,
+          protein: 6,
+          carbs: 70,
+          fat: 1,
+          fiber: 4,
+          confidence: 0.8,
+          uncertain: false,
+          alternatives: [],
+          nutritionSource: 'table',
+          householdMeasure: { label: 'colher de servir', grams: 45 },
+        },
+      ],
+    }
+    const { fastify, openaiCalls } = fakeFastify(
+      withReference([['FROM scan_cache', [{ result: v3Entry }]]]),
+      parseReturning(refAnalysis([])),
+    )
+    const r = await analyzePhoto(fastify, IMG, null)
+    expect(openaiCalls).toHaveLength(0)
+    expect(r.items[0]).toMatchObject({
+      nutritionSource: 'table',
+      householdMeasure: { label: 'colher de servir', grams: 45 },
+    })
+
+    // Sem referência, uma entrada version 3 não vale (não vaza nutritionSource no Plano 2).
+    __resetReferenceFoodsCache()
+    const plain = fakeFastify(
+      [
+        ['information_schema', [{ n: 0 }]],
+        ['FROM scan_cache', [{ result: v3Entry }]],
+      ],
+      parseReturning({ ...analysis, scaleReference: 'prato' }),
+    )
+    const r2 = await analyzePhoto(plain.fastify, IMG, null)
+    expect(plain.openaiCalls).toHaveLength(1)
+    expect(r2.items[0]).not.toHaveProperty('nutritionSource')
+  })
+
+  it('não é comida no caminho com referência grava version 3', async () => {
+    const { fastify, calls } = fakeFastify(
+      withReference(),
+      parseReturning({ scaleReference: 'nenhuma', is_food: false, items: [] }),
+    )
+    await expect(analyzePhoto(fastify, IMG, null)).rejects.toMatchObject({ code: 'NOT_FOOD' })
+    expect(cacheWrite(calls)).toEqual({ version: 3, notFood: true })
+  })
+
+  it('prompt exige null quando o preparo difere', async () => {
+    const section = referencePromptSection([
+      {
+        key: 'arroz_branco_cozido',
+        name: 'Arroz branco cozido',
+        per100g: { calories: 128, protein: 2.5, carbs: 28.1, fat: 0.2, fiber: 1.6 },
+        household: { label: 'colher de servir', grams: 45 },
+      },
+    ])
+    expect(section).toContain('mesmo preparo')
+    expect(section).toContain('caso contrário, null')
+    expect(section).toContain('arroz_branco_cozido — Arroz branco cozido')
+
+    const { fastify, openaiCalls } = fakeFastify(
+      withReference(),
+      parseReturning(refAnalysis([item({ referenceKey: null })])),
+    )
+    await analyzePhoto(fastify, IMG, null)
+    const params = openaiCalls[0].params
+    const system = sentSystem(params)
+    expect(system.startsWith(VISION_SYSTEM_PROMPT_V4)).toBe(true)
+    expect(system).toContain('arroz_branco_cozido — Arroz branco cozido')
+    expect(system).toContain('feijao_carioca_cozido — Feijão carioca cozido')
+    const itemSchema = sentSchema(params).properties.items.items
+    expect(itemSchema.required).toContain('referenceKey')
+    expect(JSON.stringify(itemSchema.properties.referenceKey)).toContain('arroz_branco_cozido')
+    expect(JSON.stringify(itemSchema.properties.referenceKey)).toContain('null')
+  })
+
+  it('o response_format com referência é memorizado por fingerprint', async () => {
+    const { fastify } = fakeFastify(withReference())
+    const reference = await loadReferenceFoods(fastify)
+    const a = visionRequestOptions('v4', 'low', reference)
+    const b = visionRequestOptions('v4', 'medium', reference)
+    expect(a.response_format).toBe(b.response_format)
+    expect(a.response_format).not.toBe(visionRequestOptions('v4', 'low').response_format)
+    expect(b.max_tokens).toBe(8000)
+    // v3 ignora a referência; lista vazia equivale a não passar nada.
+    expect(visionRequestOptions('v3', 'low', reference)).toEqual(visionRequestOptions('v3', 'low'))
+    expect(visionRequestOptions('v4', 'low', { foods: [], fingerprint: '' })).toEqual(
+      visionRequestOptions('v4', 'low'),
+    )
   })
 })
