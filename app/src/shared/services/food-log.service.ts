@@ -36,6 +36,8 @@ export interface AddMealPayload {
   mealType?: AppMealType;
   /** 05/11: veio do scanner — a dúvida fica guardada para o coach. */
   scan?: { confidence: number; alternatives: string[] };
+  /** Estimativa original da IA para o item escaneado (peso e kcal antes de qualquer edição). */
+  aiEstimate?: { weightGrams: number; calories: number };
 }
 
 export interface DaySummary {
