@@ -13,7 +13,7 @@ O backend sai **desligado** (`REFERRALS_ENABLED=false`).
 
 | Rota | Quem | Para quê |
 |---|---|---|
-| `GET /referrals/config` | público | `{ enabled, rewardCredits }`; o app usa para decidir se mostra o cupom |
+| `GET /referrals/config` | público | `{ enabled, rewardCredits }`; o app vai usar para decidir se mostra o cupom (plano 2, ainda não existe) |
 | `GET /referrals/me` | usuário (JWT) | código, link, texto de compartilhar, teto, totais e lista de indicados |
 | `POST /referrals/check` | usuário (JWT) | valida um código antes de resgatar (10 req/min) |
 | `POST /referrals/redeem` | usuário (JWT) | resgata o código e concede os créditos (10 req/min) |
@@ -21,8 +21,8 @@ O backend sai **desligado** (`REFERRALS_ENABLED=false`).
 | `POST /admin/referrals/:userId/disable` | admin | desativa o código do usuário |
 | `POST /admin/referrals/:userId/enable` | admin | reativa o código |
 
-Com a chave desligada, `/me`, `/redeem` e as rotas de admin respondem erro de
-"indisponível"; só `/config` segue respondendo (com `enabled:false`).
+Com a chave desligada, `/me`, `/check`, `/redeem` e as rotas de admin respondem 404
+("indisponível"); só `/config` segue respondendo (com `enabled:false`).
 
 ## Ordem para ligar
 
@@ -77,25 +77,29 @@ GROUP BY r.month_key, r.referrer_id, p.full_name
 ORDER BY r.month_key DESC, sem_recompensa DESC;
 ```
 
-Para frear abuso: `POST /api/admin/referrals/:userId/disable` (ou a aba de admin
-do app).
+Para frear abuso, o admin usa hoje as rotas da API
+(`POST /api/admin/referrals/:userId/disable`). A aba "Indicações" no app de admin
+vem com o plano 2 e ainda não existe.
 
 ## Riscos conhecidos
 
 - **Farm de contas:** sem confirmação de e-mail e sem identificação de aparelho,
   dá para criar contas e farmar até 20 x 15 créditos por mês. Mitigação: acompanhar
   as consultas acima e desativar o cupom do usuário.
-- **Troca mútua:** dois usuários podem usar o código um do outro e cada um fica com
-  225 unidades. É permitido, por decisão de produto.
-- **Exclusão de conta:** durante a exclusão pode haver um 503 transitório no
-  resgate; basta tentar de novo.
+- **Troca mútua:** dois usuários podem usar o código um do outro. Cada conta ganha
+  +150 unidades pelo cupom (75 de `referral_bonus` + 75 de `referral_reward` = 30
+  créditos), além das 75 do bônus de boas-vindas automático: 225 unidades de saldo
+  no total. É permitido, por decisão de produto.
+- **Exclusão de conta:** se uma conta for excluída no exato momento de um resgate,
+  o resgate pode falhar com erro temporário (503) - basta tentar de novo.
 
 ## Testes
 
-Unitários e de rota rodam sem banco: `cd backend && npx vitest run --no-file-parallelism`.
+Sem banco: `cd backend && npx vitest run --no-file-parallelism`. Isso inclui
+`backend/supabase/migrations/038_referrals.test.ts`, que só confere o texto do SQL.
 
-Os testes de banco (`referrals.integration.test.ts`, `038_referrals.test.ts`) só rodam
-com `TEST_DATABASE_URL` apontando para um Postgres **descartável cujo nome contenha
+A suíte de banco é `src/modules/referrals/` (`referrals.integration.test.ts`) mais
+`src/modules/admin/admin.integration.test.ts`. Ela só roda com `TEST_DATABASE_URL` apontando para um Postgres **descartável cujo nome contenha
 `credits_test`** (o harness recria os schemas e recusa outros nomes), por exemplo:
 
 ```bash
