@@ -28,7 +28,7 @@ describe('ScanItemRow', () => {
     );
     expect(getByText('Arroz')).toBeTruthy();
     expect(getByText('200 kcal')).toBeTruthy();
-    expect(getByText('Proteína 4g · Carboidratos 44g · Gordura 1g · Fibra 3g')).toBeTruthy();
+    expect(getByText('Proteína 4 g · Carboidratos 44 g · Gordura 1 g · Fibra 3 g')).toBeTruthy();
     expect(getByText('Editar')).toBeTruthy();
     expect(queryByTestId('scan-item-name')).toBeNull();
   });
@@ -37,7 +37,7 @@ describe('ScanItemRow', () => {
     const { getByText } = render(
       <ScanItemRow item={{ ...item, fiber: null }} onChange={() => {}} onRemove={() => {}} />,
     );
-    expect(getByText('Proteína 4g · Carboidratos 44g · Gordura 1g')).toBeTruthy();
+    expect(getByText('Proteína 4 g · Carboidratos 44 g · Gordura 1 g')).toBeTruthy();
   });
 
   it('edita o nome via onChange', () => {

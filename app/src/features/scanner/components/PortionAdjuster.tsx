@@ -171,8 +171,8 @@ export function PortionAdjuster({
 const styles = StyleSheet.create({
   measureRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   stepBtn: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.pill,

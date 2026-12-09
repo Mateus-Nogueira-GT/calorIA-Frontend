@@ -34,6 +34,8 @@ interface ScannerState {
   /** 05/11: troca o item pela alternativa `index` (e guarda o atual para desfazer). */
   chooseAlternative: (id: string, index: number) => void;
   removeItem: (id: string) => void;
+  /** Desfaz uma remoção: devolve o item à posição em que estava. */
+  restoreItem: (item: ScanItem, index: number) => void;
   addManualItem: () => void;
   confirm: () => Promise<void>;
   cancelAnalyze: () => void;
@@ -244,6 +246,18 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
       items: s.items.filter((i) => i.id !== id),
       invalidWeightIds: s.invalidWeightIds.filter((value) => value !== id),
     })),
+
+  restoreItem: (item, index) =>
+    set((s) => {
+      if (s.items.some((i) => i.id === item.id)) return {};
+      const items = [...s.items];
+      items.splice(Math.min(Math.max(index, 0), items.length), 0, item);
+      const weightOk = item.weightGrams == null || isValidScanWeight(item.weightGrams);
+      return {
+        items,
+        invalidWeightIds: weightOk ? s.invalidWeightIds : [...s.invalidWeightIds, item.id],
+      };
+    }),
 
   addManualItem: () =>
     set((s) => ({

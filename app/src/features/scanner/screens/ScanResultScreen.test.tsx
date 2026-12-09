@@ -1,9 +1,10 @@
 import React from 'react';
 import { render, fireEvent, waitFor } from '@testing-library/react-native';
-import { ScanResultScreen } from './ScanResultScreen';
+import { ScanResultScreen, PORTION_NOTE, UNDO_REMOVE_MS } from './ScanResultScreen';
 import { useScannerStore } from '../store';
 import { ScannerGuestContext } from '../mode';
 import { Keyboard } from 'react-native';
+import { act } from '@testing-library/react-native';
 
 jest.mock('@shared/services/scanner.service', () => ({
   scannerService: { analyzePhoto: jest.fn() },
@@ -187,4 +188,48 @@ it('mostra alimentos separados e revisa peso, nutrientes e total pela mesma aç�
   expect(tree.getByText('Peso estimado: 100 g')).toBeTruthy();
   expect(tree.getByText('130 kcal')).toBeTruthy();
   expect(tree.getByText('330 kcal')).toBeTruthy();
+});
+
+describe('ScanResultScreen — remover com desfazer', () => {
+  const route = { key: 'k', name: 'ScanResult' } as never;
+  beforeEach(() => {
+    useScannerStore.setState({
+      image: 'x',
+      items: [
+        { id: '1', name: 'Arroz', calories: 200, protein: 4, carbs: 44, fat: 1, confidence: 0.9 },
+        { id: '2', name: 'Feijão', calories: 100, protein: 6, carbs: 14, fat: 1, confidence: 0.9 },
+      ],
+      invalidWeightIds: [],
+      isAnalyzing: false,
+      error: null,
+    });
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it('mostra o aviso curto sobre a estimativa', () => {
+    const tree = render(<ScanResultScreen navigation={navigation} route={route} />);
+    expect(tree.getByText(PORTION_NOTE)).toBeTruthy();
+  });
+
+  it('remover mostra "Desfazer", que devolve o item ao mesmo lugar', () => {
+    const tree = render(<ScanResultScreen navigation={navigation} route={route} />);
+    fireEvent.press(tree.getAllByTestId('scan-item-remove')[0]);
+    expect(useScannerStore.getState().items.map((i) => i.id)).toEqual(['2']);
+    expect(tree.getByText('Removido: Arroz')).toBeTruthy();
+    fireEvent.press(tree.getByText('Desfazer'));
+    expect(useScannerStore.getState().items.map((i) => i.id)).toEqual(['1', '2']);
+    expect(tree.queryByText('Desfazer')).toBeNull();
+  });
+
+  it('o "Desfazer" some sozinho depois do prazo', () => {
+    jest.useFakeTimers();
+    const tree = render(<ScanResultScreen navigation={navigation} route={route} />);
+    fireEvent.press(tree.getAllByTestId('scan-item-remove')[0]);
+    expect(tree.getByText('Desfazer')).toBeTruthy();
+    act(() => {
+      jest.advanceTimersByTime(UNDO_REMOVE_MS);
+    });
+    expect(tree.queryByText('Desfazer')).toBeNull();
+    expect(useScannerStore.getState().items.map((i) => i.id)).toEqual(['2']);
+  });
 });
