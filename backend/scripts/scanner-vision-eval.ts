@@ -25,6 +25,7 @@ const labels = z
           .object({
             names: z.array(z.string().trim().min(1)).min(1),
             weightGrams: z.number().finite().positive().optional(),
+            calories: z.number().finite().positive().optional(),
           })
           .strict(),
       )
@@ -41,6 +42,10 @@ export const manifestSchema = z
   )
 type Labels = z.infer<typeof labels>
 type Detail = 'low' | 'high'
+export type Variant = {
+  name: string
+  apply: (params: ChatCompletionCreateParamsNonStreaming) => ChatCompletionCreateParamsNonStreaming
+}
 type Item = z.infer<typeof scanItemSchema>
 type Outcome = 'food' | 'not_food' | 'technical_error'
 
@@ -75,6 +80,19 @@ const upstreamStatusSchema = z.object({ status: z.number().int().min(400).max(59
 type AskProvider = (params: ChatCompletionCreateParamsNonStreaming) => Promise<unknown>
 type Attempt = Awaited<ReturnType<typeof runAttempt>>
 
+export function detailVariant(detail: Detail): Variant {
+  return { name: detail, apply: (params) => withDetail(params, detail) }
+}
+
+const variantNames = ['low', 'high']
+
+export function parseVariants(csv = 'low,high'): Variant[] {
+  const names = csv.split(',').map((name) => name.trim())
+  if (new Set(names).size !== names.length || names.some((name) => !variantNames.includes(name)))
+    throw new Error('Variantes inválidas ou duplicadas')
+  return names.map((name) => detailVariant(name as Detail))
+}
+
 function withDetail(params: unknown, detail: Detail): ChatCompletionCreateParamsNonStreaming {
   const { messages } = requestSchema.parse(params)
   const request = params as ChatCompletionCreateParamsNonStreaming
@@ -95,13 +113,13 @@ function withDetail(params: unknown, detail: Detail): ChatCompletionCreateParams
   return { ...request, messages: updated }
 }
 
-async function runAttempt(image: string, detail: Detail, ask: AskProvider) {
+async function runAttempt(image: string, variant: Variant, ask: AskProvider) {
   let metadata: z.infer<typeof metadataSchema> = {}
   let providerFailed = false
   let upstreamStatus: number | null = null
   const { fastify } = fakeFastify([], {
     parse: async (params) => {
-      const request = withDetail(params, detail)
+      const request = variant.apply(params as ChatCompletionCreateParamsNonStreaming)
       try {
         const completion = await ask(request)
         const parsed = metadataSchema.safeParse(completion)
@@ -168,12 +186,27 @@ export function score(expected: Labels['expected'], attempt: Pick<Attempt, 'item
   for (const index of expected.keys()) match(index, new Set())
 
   const matches = matched.filter((index) => index !== -1).length
-  const weightErrors = matched.flatMap((expectedIndex, predictionIndex) => {
-    if (expectedIndex === -1) return []
-    const reference = expected[expectedIndex].weightGrams
-    const actual = attempt.items[predictionIndex].weightGrams
-    return reference !== undefined && actual != null ? [Math.abs(reference - actual)] : []
-  })
+  const pairs = matched.flatMap((expectedIndex, predictionIndex) =>
+    expectedIndex === -1
+      ? []
+      : [{ label: expected[expectedIndex], item: attempt.items[predictionIndex] }],
+  )
+  // Sem rótulo (ou sem valor previsto) não há amostra: nunca conta como zero.
+  const percent = (reference: number | undefined, actual: number | null | undefined) =>
+    reference !== undefined && actual != null
+      ? [(Math.abs(reference - actual) / reference) * 100]
+      : []
+  const weightErrors = pairs.flatMap(({ label, item }) =>
+    label.weightGrams !== undefined && item.weightGrams != null
+      ? [Math.abs(label.weightGrams - item.weightGrams)]
+      : [],
+  )
+  const weightPercentErrors = pairs.flatMap(({ label, item }) =>
+    percent(label.weightGrams, item.weightGrams),
+  )
+  const caloriesPercentErrors = pairs.flatMap(({ label, item }) =>
+    percent(label.calories, item.calories),
+  )
   const technicalError = attempt.outcome === 'technical_error'
   const omissions = technicalError ? 0 : expected.length - matches
   const extras = attempt.items.length - matches
@@ -182,6 +215,8 @@ export function score(expected: Labels['expected'], attempt: Pick<Attempt, 'item
     omissions,
     extras,
     weightErrors,
+    weightPercentErrors,
+    caloriesPercentErrors,
     expectedItems: technicalError ? 0 : expected.length,
     predictedItems: attempt.items.length,
     foodPhoto: expected.length > 0,
@@ -226,9 +261,9 @@ const mimeTypes: Record<string, string> = {
   '.webp': 'image/webp',
 }
 
-export async function loadPhotos(manifestFile: string, maxCalls: number) {
+export async function loadPhotos(manifestFile: string, maxCalls: number, variantCount = 2) {
   const cases = manifestSchema.parse(JSON.parse(await readFile(manifestFile, 'utf8')))
-  if (!Number.isSafeInteger(maxCalls) || cases.length * 2 > maxCalls) {
+  if (!Number.isSafeInteger(maxCalls) || cases.length * variantCount > maxCalls) {
     throw new Error('O manifesto excede o limite explícito de chamadas')
   }
   return Promise.all(
@@ -244,44 +279,60 @@ export async function loadPhotos(manifestFile: string, maxCalls: number) {
   )
 }
 
+type Report = ReturnType<typeof reportAttempt>
+type EvalResult = {
+  id: string
+  group: 'development' | 'holdout'
+  category: string
+  expected: Labels['expected']
+  attempts: Record<string, Report>
+  adaptiveSimulation?: Report
+}
+
 export async function evaluatePhotos(
   photos: Awaited<ReturnType<typeof loadPhotos>>,
   ask: AskProvider,
+  variants: Variant[],
 ) {
-  const results = []
+  const names = variants.map(({ name }) => name)
+  if (variants.length === 0 || new Set(names).size !== names.length)
+    throw new Error('Variantes inválidas ou duplicadas')
+  const isLowHigh = names.length === 2 && names.includes('low') && names.includes('high')
+  const results: EvalResult[] = []
   for (const [index, { id, group, category, expected, image }] of photos.entries()) {
-    // Alterna a ordem entre fotos para reduzir viés de aquecimento.
-    const first = index % 2 === 0 ? 'low' : 'high'
-    const second = first === 'low' ? 'high' : 'low'
-    const attempts = {
-      [first]: await runAttempt(image, first, ask),
-      [second]: await runAttempt(image, second, ask),
+    // Rotaciona a ordem entre fotos para reduzir viés de aquecimento.
+    const shift = index % variants.length
+    const order = [...variants.slice(shift), ...variants.slice(0, shift)]
+    const ran = new Map<string, Attempt>()
+    for (const variant of order) ran.set(variant.name, await runAttempt(image, variant, ask))
+    const attempts = Object.fromEntries(
+      names.map((name) => [name, reportAttempt(expected, ran.get(name) as Attempt)]),
+    )
+    const result = { id, group, category, expected, attempts }
+    if (!isLowHigh) {
+      results.push(result)
+      continue
     }
-    const low = attempts.low
-    const high = attempts.high
-    const simulated = adaptive(low, high)
+    const simulated = adaptive(ran.get('low') as Attempt, ran.get('high') as Attempt)
     results.push({
-      id,
-      group,
-      category,
-      expected,
-      low: reportAttempt(expected, low),
-      high: reportAttempt(expected, high),
+      ...result,
       adaptiveSimulation: reportAttempt(expected, simulated, simulated.calls),
     })
   }
   return results
 }
 
-type Result = Awaited<ReturnType<typeof evaluatePhotos>>[number]
-function summarize(attempts: Result['low'][]) {
+type Result = EvalResult
+function summarize(attempts: Report[]) {
   const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
   const ratio = (numerator: number, denominator: number) =>
     denominator > 0 ? numerator / denominator : null
-  const count = (value: (attempt: Result['low']) => boolean) => attempts.filter(value).length
+  const count = (value: (attempt: Report) => boolean) => attempts.filter(value).length
   const latencies = attempts.map(({ durationMs }) => durationMs).sort((a, b) => a - b)
   const costs = attempts.flatMap(({ costUsd }) => (costUsd === null ? [] : [costUsd]))
   const weights = attempts.flatMap(({ score }) => score.weightErrors)
+  const weightPercents = attempts.flatMap(({ score }) => score.weightPercentErrors)
+  const caloriesPercents = attempts.flatMap(({ score }) => score.caloriesPercentErrors)
   const matches = sum(attempts.map(({ score }) => score.matches))
   const foodPhotos = count(({ score }) => score.foodPhoto)
   const foodErrors = count(({ score }) => score.foodPhotoWithError)
@@ -300,6 +351,10 @@ function summarize(attempts: Result['low'][]) {
     secondCalls: count(({ calls }) => calls === 2),
     weightMeanAbsoluteErrorGrams: ratio(sum(weights), weights.length),
     weightSamples: weights.length,
+    weightMeanAbsolutePercentError: ratio(sum(weightPercents), weightPercents.length),
+    weightPercentSamples: weightPercents.length,
+    caloriesMeanAbsolutePercentError: ratio(sum(caloriesPercents), caloriesPercents.length),
+    caloriesPercentSamples: caloriesPercents.length,
     p50Ms: latencies[Math.ceil(latencies.length * 0.5) - 1] ?? null,
     p95Ms: latencies[Math.ceil(latencies.length * 0.95) - 1] ?? null,
     meanCostUsd: costs.length === attempts.length ? ratio(sum(costs), costs.length) : null,
@@ -308,10 +363,15 @@ function summarize(attempts: Result['low'][]) {
 }
 
 function summarizeVariants(rows: Result[]) {
+  const names = [...new Set(rows.flatMap((row) => Object.keys(row.attempts)))]
+  const adaptiveRows = rows.flatMap((row) =>
+    row.adaptiveSimulation ? [row.adaptiveSimulation] : [],
+  )
   return {
-    low: summarize(rows.map((row) => row.low)),
-    high: summarize(rows.map((row) => row.high)),
-    adaptiveSimulation: summarize(rows.map((row) => row.adaptiveSimulation)),
+    variants: Object.fromEntries(
+      names.map((name) => [name, summarize(rows.map((row) => row.attempts[name]))]),
+    ),
+    ...(adaptiveRows.length > 0 ? { adaptiveSimulation: summarize(adaptiveRows) } : {}),
   }
 }
 

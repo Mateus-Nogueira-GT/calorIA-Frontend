@@ -1,6 +1,11 @@
 import OpenAI from 'openai'
 import { env } from '../src/shared/env.js'
-import { evaluatePhotos, loadPhotos, summarizeResults } from './scanner-vision-eval.js'
+import {
+  evaluatePhotos,
+  loadPhotos,
+  parseVariants,
+  summarizeResults,
+} from './scanner-vision-eval.js'
 
 async function main() {
   const [manifestFile, maxCalls, ...extra] = process.argv.slice(2)
@@ -14,22 +19,25 @@ async function main() {
     throw new Error('Requer OpenRouter configurado')
   }
 
-  const photos = await loadPhotos(manifestFile, Number(maxCalls))
+  const variants = parseVariants(process.env.SCANNER_EVAL_VARIANTS || undefined)
+  const photos = await loadPhotos(manifestFile, Number(maxCalls), variants.length)
   const client = new OpenAI({
     apiKey: env.OPENAI_API_KEY,
     baseURL: env.OPENAI_BASE_URL,
     timeout: 50_000,
     maxRetries: 0,
   })
-  const results = await evaluatePhotos(photos, (params) =>
-    client.beta.chat.completions.parse(params),
+  const results = await evaluatePhotos(
+    photos,
+    (params) => client.beta.chat.completions.parse(params),
+    variants,
   )
   console.log(
     JSON.stringify(
       {
         requestedModel: env.OPENAI_VISION_MODEL,
         requestedFallbacks: env.OPENAI_FALLBACK_MODELS ?? null,
-        calls: photos.length * 2,
+        calls: photos.length * variants.length,
         summary: summarizeResults(results),
         results,
       },
@@ -38,8 +46,8 @@ async function main() {
     ),
   )
   if (
-    results.every(
-      ({ low, high }) => low.outcome === 'technical_error' && high.outcome === 'technical_error',
+    results.every(({ attempts }) =>
+      Object.values(attempts).every(({ outcome }) => outcome === 'technical_error'),
     )
   )
     process.exitCode = 1
