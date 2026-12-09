@@ -189,6 +189,12 @@ tabela não passa pela correção 4/4/9; teto, arredondamento e não-negativos c
 - **Sem a 037:** o scanner se comporta como no Plano 2 (sem `referenceKey`, sem
   `nutritionSource`), sem erro.
 - **Só com `OPENAI_VISION_PROMPT=v4`.** Com `v3` a tabela é ignorada.
+- **Trava de ativação:** não ligar `OPENAI_VISION_PROMPT=v4` junto com a 037 em
+  produção até a rodada `holdout` de `docs/qa/scanner-porcao/resultado-plano-3.md`
+  passar no aceite da spec (erro relativo de kcal ao menos 20% menor que o plano 2,
+  sem piora nas omissões).
+- **Desativar um alimento:** `UPDATE foods SET is_active = FALSE WHERE scanner_key = '...'`.
+  Reaplicar a 037 não reativa a linha (o `ON CONFLICT` não toca em `is_active`).
 - **Incluir um alimento:** `INSERT` em `foods` com `scanner_key`, `source`, `external_id`
   = número do alimento na TACO (obrigatório) e, no comentário da linha, o código IBGE
   da POF 2008–2009 da medida caseira (obrigatório). Nunca preencher valores de memória.

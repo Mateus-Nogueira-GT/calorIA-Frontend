@@ -17,11 +17,15 @@ SELECT json_agg(t) FROM (
 ) t;
 ```
 
+No SQL Editor o resultado é uma única célula: copie o valor da célula (o array JSON puro) para o arquivo. O download do JSON completo embrulha tudo como `[{"json_agg":[...]}]`, formato que o avaliador rejeita.
+
 O arquivo é um array de linhas exatamente como o `SELECT` do scanner devolve (números ou strings numéricas). O runner valida o formato com zod antes de qualquer chamada e aborta sem gastar cota se algo estiver errado.
 
 2. A referência só vale com o prompt v4: exporte `OPENAI_VISION_PROMPT=v4` no ambiente do runner. Com outro valor o avaliador aborta, porque a produção não usaria a tabela.
 
 ## Comandos
+
+Variantes de configuração no prompt v3 (por exemplo `v3-low`) nunca usam a tabela, mesmo com `SCANNER_EVAL_REFERENCE` definido: são a linha de base sem tabela.
 
 Use `v4-low` ou a configuração vencedora do plano 2 em `SCANNER_EVAL_VARIANTS`. Cada rodada custa `fotos × 1` chamadas.
 
@@ -52,5 +56,7 @@ A saída traz, por tentativa e no `summary`, `tableItems` (itens com `nutritionS
 ## Recomendação
 
 Não executado: depende do conjunto de pratos pesados e de autorização de custo (chamadas reais à OpenRouter). Nada foi medido; os critérios de aceite do plano 2 continuam valendo para o peso. O erro de peso não deve mudar com a tabela: o ganho esperado é no erro de kcal e na fração de itens com valores da TACO.
+
+**Trava de ativação:** não definir `OPENAI_VISION_PROMPT=v4` junto com a 037 em produção até a rodada `holdout` acima passar no aceite da spec (erro relativo de kcal ao menos 20% menor que o plano 2, sem piora nas omissões).
 
 Para ativar em produção: aplicar a 037 e usar `OPENAI_VISION_PROMPT=v4` (ver "Tabela de referência do scanner" em `docs/operacao-ia.md`). Sem a 037, o scanner se comporta como no plano 2.
