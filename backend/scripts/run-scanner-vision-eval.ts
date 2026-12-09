@@ -3,6 +3,7 @@ import { env } from '../src/shared/env.js'
 import {
   evaluatePhotos,
   loadPhotos,
+  loadReferenceRows,
   parseGroup,
   parseVariants,
   summarizeResults,
@@ -23,6 +24,9 @@ async function main() {
   const variants = parseVariants(process.env.SCANNER_EVAL_VARIANTS || undefined)
   const group = parseGroup(process.env.SCANNER_EVAL_GROUP)
   const photos = await loadPhotos(manifestFile, Number(maxCalls), variants.length, group)
+  // Validada antes de qualquer chamada: JSON ruim não gasta a cota.
+  const referenceFile = process.env.SCANNER_EVAL_REFERENCE
+  const referenceRows = referenceFile ? await loadReferenceRows(referenceFile) : undefined
   const client = new OpenAI({
     apiKey: env.OPENAI_API_KEY,
     baseURL: env.OPENAI_BASE_URL,
@@ -33,12 +37,14 @@ async function main() {
     photos,
     (params) => client.beta.chat.completions.parse(params),
     variants,
+    referenceRows,
   )
   console.log(
     JSON.stringify(
       {
         requestedModel: env.OPENAI_VISION_MODEL,
         requestedFallbacks: env.OPENAI_FALLBACK_MODELS ?? null,
+        reference: referenceRows ? { foods: referenceRows.length } : null,
         calls: photos.length * variants.length,
         summary: summarizeResults(results),
         results,
