@@ -22,10 +22,17 @@ interface Props {
   onChangeWeight: (grams: number) => void;
 }
 
-/** Tolerância para considerar um atalho "igual" ao peso atual. */
-const SELECTED_TOLERANCE_GRAMS = 0.5;
+const FRACTION_A11Y: Record<number, string> = {
+  0.5: 'metade da porção',
+  0.75: 'três quartos da porção',
+  1: 'porção inteira',
+  1.25: 'uma porção e um quarto',
+  1.5: 'uma porção e meia',
+  2: 'o dobro da porção',
+};
 
-function formatNumber(value: number): string {
+/** Número no formato pt-BR (vírgula decimal), mesmo arredondamento dos toques. */
+export function formatNumber(value: number): string {
   return String(roundScanAmount(value)).replace('.', ',');
 }
 
@@ -63,9 +70,17 @@ function formatQuantity(quantity: number): string {
   return whole === 0 ? '½' : `${whole}½`;
 }
 
-function measureText(quantity: number, label: string): string {
+/** Versão por extenso para leitores de tela: 2.5 → "2 e meia", 0.5 → "meia". */
+function spokenQuantity(quantity: number): string {
+  const whole = Math.floor(quantity);
+  const half = quantity - whole >= 0.5;
+  if (!half) return String(whole);
+  return whole === 0 ? 'meia' : `${whole} e meia`;
+}
+
+function measureText(quantity: number, label: string, spoken = false): string {
   const name = quantity <= 1 ? label : pluralizeLabel(label);
-  return `${formatQuantity(quantity)} ${name}`;
+  return `${spoken ? spokenQuantity(quantity) : formatQuantity(quantity)} ${name}`;
 }
 
 export function PortionAdjuster({
@@ -79,6 +94,7 @@ export function PortionAdjuster({
     // Peso fora do múltiplo: parte da meia medida mais próxima.
     const nearestHalf = Math.round((weightGrams / grams) * 2) / 2;
     const current = measureText(nearestHalf < 0.5 ? 0.5 : nearestHalf, label);
+    const offGrid = Math.abs(weightGrams - nearestHalf * grams) > 0.05;
     const upQty = nearestHalf + 0.5;
     const downQty = Math.max(nearestHalf - 0.5, 0.5);
     const upGrams = roundScanAmount(upQty * grams);
@@ -91,19 +107,21 @@ export function PortionAdjuster({
           onPress={() => onChangeWeight(downGrams)}
           disabled={downDisabled}
           accessibilityRole="button"
-          accessibilityLabel={`Diminuir para ${measureText(downQty, label)}, ${formatNumber(downGrams)} gramas`}
+          accessibilityLabel={`Diminuir para ${measureText(downQty, label, true)}, ${formatNumber(downGrams)} gramas`}
           accessibilityState={{ disabled: downDisabled }}
           style={[styles.stepBtn, downDisabled && styles.disabled]}
           hitSlop={4}
         >
           <Text style={styles.stepText}>−</Text>
         </Pressable>
-        <Text style={styles.measureText}>{`${current} · ${formatNumber(weightGrams)} g`}</Text>
+        <Text
+          style={styles.measureText}
+        >{`${offGrid ? '≈ ' : ''}${current} · ${formatNumber(weightGrams)} g`}</Text>
         <Pressable
           onPress={() => onChangeWeight(upGrams)}
           disabled={upDisabled}
           accessibilityRole="button"
-          accessibilityLabel={`Aumentar para ${measureText(upQty, label)}, ${formatNumber(upGrams)} gramas`}
+          accessibilityLabel={`Aumentar para ${measureText(upQty, label, true)}, ${formatNumber(upGrams)} gramas`}
           accessibilityState={{ disabled: upDisabled }}
           style={[styles.stepBtn, upDisabled && styles.disabled]}
           hitSlop={4}
@@ -114,29 +132,37 @@ export function PortionAdjuster({
     );
   }
 
-  const base = baseWeightGrams != null && baseWeightGrams > 0 ? baseWeightGrams : weightGrams;
+  // Atalhos são relativos ao peso da análise; sem ele (item manual) não há base.
+  if (baseWeightGrams == null || !(baseWeightGrams > 0)) return null;
+  const base = baseWeightGrams;
+  const current = roundScanAmount(weightGrams);
   return (
-    <View style={styles.chips}>
-      {PORTION_FRACTIONS.map((fraction) => {
-        const target = roundScanAmount(base * fraction);
-        const disabled = !isValidScanWeight(target);
-        const selected = Math.abs(target - weightGrams) <= SELECTED_TOLERANCE_GRAMS;
-        const text = FRACTION_LABELS[fraction] ?? String(fraction);
-        return (
-          <Pressable
-            key={fraction}
-            onPress={() => onChangeWeight(target)}
-            disabled={disabled}
-            accessibilityRole="button"
-            accessibilityLabel={`${text} da porção, ${formatNumber(target)} gramas`}
-            accessibilityState={{ selected, disabled }}
-            style={[styles.chip, selected && styles.chipSelected, disabled && styles.disabled]}
-            hitSlop={4}
-          >
-            <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{text}</Text>
-          </Pressable>
-        );
-      })}
+    <View style={styles.chipsGroup}>
+      <Text style={styles.caption} accessibilityRole="text">
+        Porção:
+      </Text>
+      <View style={styles.chips}>
+        {PORTION_FRACTIONS.map((fraction) => {
+          const target = roundScanAmount(base * fraction);
+          const disabled = !isValidScanWeight(target);
+          const selected = Math.abs(target - current) < 0.05;
+          const text = FRACTION_LABELS[fraction] ?? String(fraction);
+          return (
+            <Pressable
+              key={fraction}
+              onPress={() => onChangeWeight(target)}
+              disabled={disabled}
+              accessibilityRole="button"
+              accessibilityLabel={`${FRACTION_A11Y[fraction] ?? `${text} da porção`}, ${formatNumber(target)} gramas`}
+              accessibilityState={{ selected, disabled }}
+              style={[styles.chip, selected && styles.chipSelected, disabled && styles.disabled]}
+              hitSlop={4}
+            >
+              <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{text}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
     </View>
   );
 }
@@ -159,6 +185,12 @@ const styles = StyleSheet.create({
   measureText: {
     flex: 1,
     textAlign: 'center',
+    fontSize: typography.fontSize.sm,
+    fontFamily: typography.fontFamily.semiBold,
+    color: colors.brandAnchor,
+  },
+  chipsGroup: { gap: spacing.xs },
+  caption: {
     fontSize: typography.fontSize.sm,
     fontFamily: typography.fontFamily.semiBold,
     color: colors.brandAnchor,

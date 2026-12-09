@@ -27,9 +27,9 @@ describe('PortionAdjuster', () => {
         onChangeWeight={onChangeWeight}
       />,
     );
-    fireEvent.press(getByLabelText('Aumentar para 2½ colheres de servir, 112,5 gramas'));
+    fireEvent.press(getByLabelText('Aumentar para 2 e meia colheres de servir, 112,5 gramas'));
     expect(onChangeWeight).toHaveBeenCalledWith(112.5);
-    fireEvent.press(getByLabelText('Diminuir para 1½ colheres de servir, 67,5 gramas'));
+    fireEvent.press(getByLabelText('Diminuir para 1 e meia colheres de servir, 67,5 gramas'));
     expect(onChangeWeight).toHaveBeenCalledWith(67.5);
   });
 
@@ -60,7 +60,7 @@ describe('PortionAdjuster', () => {
         onChangeWeight={onChangeWeight}
       />,
     );
-    fireEvent.press(getByLabelText('Aumentar para 3½ colheres de servir, 157,5 gramas'));
+    fireEvent.press(getByLabelText('Aumentar para 3 e meia colheres de servir, 157,5 gramas'));
     expect(onChangeWeight).toHaveBeenCalledWith(157.5);
   });
 
@@ -74,7 +74,7 @@ describe('PortionAdjuster', () => {
         onChangeWeight={onChangeWeight}
       />,
     );
-    fireEvent.press(getByLabelText('Diminuir para 2½ colheres de servir, 112,5 gramas'));
+    fireEvent.press(getByLabelText('Diminuir para 2 e meia colheres de servir, 112,5 gramas'));
     expect(onChangeWeight).toHaveBeenCalledWith(112.5);
   });
 
@@ -126,23 +126,92 @@ describe('PortionAdjuster', () => {
     expect(getAllByRole('button')).toHaveLength(6);
     fireEvent.press(getByText('¾'));
     expect(onChangeWeight).toHaveBeenCalledWith(150);
-    expect(getByRole('button', { name: /^1 /, selected: true })).toBeTruthy();
+    expect(getByRole('button', { name: /^porção inteira/, selected: true })).toBeTruthy();
   });
 
   it('atalho segue o peso da análise, não o peso atual, e marca o selecionado', () => {
     const { getByRole } = render(
       <PortionAdjuster weightGrams={150} baseWeightGrams={200} onChangeWeight={() => {}} />,
     );
-    expect(getByRole('button', { name: /¾/, selected: true })).toBeTruthy();
+    expect(getByRole('button', { name: /^três quartos da porção/, selected: true })).toBeTruthy();
   });
 
-  it('sem peso da análise usa o peso atual como base', () => {
-    const onChangeWeight = jest.fn();
-    const { getByText } = render(
-      <PortionAdjuster weightGrams={100} baseWeightGrams={null} onChangeWeight={onChangeWeight} />,
+  it('sem peso da análise não mostra atalhos de fração', () => {
+    const { queryByText, queryAllByRole } = render(
+      <PortionAdjuster weightGrams={100} baseWeightGrams={null} onChangeWeight={() => {}} />,
     );
-    fireEvent.press(getByText('2'));
-    expect(onChangeWeight).toHaveBeenCalledWith(200);
+    expect(queryAllByRole('button')).toHaveLength(0);
+    expect(queryByText('½')).toBeNull();
+    expect(queryByText('Porção:')).toBeNull();
+  });
+
+  it('sem peso da análise mas com medida caseira o passo continua funcionando', () => {
+    const onChangeWeight = jest.fn();
+    const { getByLabelText } = render(
+      <PortionAdjuster
+        weightGrams={90}
+        baseWeightGrams={null}
+        householdMeasure={colher}
+        onChangeWeight={onChangeWeight}
+      />,
+    );
+    fireEvent.press(getByLabelText(/^Aumentar/));
+    expect(onChangeWeight).toHaveBeenCalledWith(112.5);
+  });
+
+  it('mostra a legenda "Porção:" acima dos atalhos', () => {
+    const { getByText } = render(
+      <PortionAdjuster weightGrams={200} baseWeightGrams={200} onChangeWeight={() => {}} />,
+    );
+    expect(getByText('Porção:')).toBeTruthy();
+  });
+
+  it('rótulos de acessibilidade dos atalhos usam palavras', () => {
+    const { getByLabelText } = render(
+      <PortionAdjuster weightGrams={200} baseWeightGrams={200} onChangeWeight={() => {}} />,
+    );
+    for (const [l, g] of [
+      ['metade da porção', '100'],
+      ['três quartos da porção', '150'],
+      ['porção inteira', '200'],
+      ['uma porção e um quarto', '250'],
+      ['uma porção e meia', '300'],
+      ['o dobro da porção', '400'],
+    ]) {
+      expect(getByLabelText(`${l}, ${g} gramas`)).toBeTruthy();
+    }
+  });
+
+  it('base de 2 g marca exatamente um atalho', () => {
+    const { getAllByRole } = render(
+      <PortionAdjuster weightGrams={2} baseWeightGrams={2} onChangeWeight={() => {}} />,
+    );
+    const selected = getAllByRole('button').filter((b) => b.props.accessibilityState?.selected);
+    expect(selected).toHaveLength(1);
+  });
+
+  it('peso fora da grade de meias medidas ganha prefixo "≈ "', () => {
+    const { getByText } = render(
+      <PortionAdjuster
+        weightGrams={80}
+        baseWeightGrams={80}
+        householdMeasure={colher}
+        onChangeWeight={() => {}}
+      />,
+    );
+    expect(getByText('≈ 2 colheres de servir · 80 g')).toBeTruthy();
+  });
+
+  it('peso na grade não tem prefixo', () => {
+    const { queryByText } = render(
+      <PortionAdjuster
+        weightGrams={90}
+        baseWeightGrams={90}
+        householdMeasure={colher}
+        onChangeWeight={() => {}}
+      />,
+    );
+    expect(queryByText(/≈/)).toBeNull();
   });
 
   it('atalho que passaria de 5000 g fica desabilitado', () => {

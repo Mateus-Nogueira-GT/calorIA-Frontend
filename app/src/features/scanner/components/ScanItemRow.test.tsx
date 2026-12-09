@@ -299,4 +299,23 @@ describe('ScanItemRow — ajuste de porção', () => {
     fireEvent.press(getByText('Editar'));
     expect(queryByText('¾')).toBeNull();
   });
+
+  it('item manual (sem peso da análise) não mostra atalhos de fração', () => {
+    const { queryByText } = render(
+      <ScanItemRow item={{ ...item, weightGrams: 100 }} onChange={() => {}} onRemove={() => {}} />,
+    );
+    expect(queryByText('½')).toBeNull();
+    expect(queryByText('Porção:')).toBeNull();
+  });
+
+  it('peso estimado usa vírgula decimal', () => {
+    const { getByText } = render(
+      <ScanItemRow
+        item={{ ...item, weightGrams: 112.5, baseWeightGrams: 112.5 }}
+        onChange={() => {}}
+        onRemove={() => {}}
+      />,
+    );
+    expect(getByText('Peso estimado: 112,5 g')).toBeTruthy();
+  });
 });
