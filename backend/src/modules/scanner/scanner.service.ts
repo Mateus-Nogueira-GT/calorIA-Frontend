@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
-import { APIError } from 'openai/error.js'
+import { APIError, LengthFinishReasonError } from 'openai/error.js'
 import { zodResponseFormat } from 'openai/helpers/zod.js'
 import { z } from 'zod'
 import { buildModelsField, checkDailyQuota, logAiUsage } from '../../shared/ai-usage.js'
@@ -16,11 +16,18 @@ import {
   type VisionAnalysis,
   scanItemSchema,
   visionAnalysisReadSchema,
+  visionAnalysisReadSchemaV4,
   visionAnalysisSchema,
+  visionAnalysisSchemaV4,
   visionItemSchema,
 } from './scanner.schemas.js'
 
-import { SCANNER_ANALYSIS_VERSION, VISION_SYSTEM_PROMPT } from './scanner.prompt.js'
+import {
+  SCANNER_ANALYSIS_VERSION,
+  SCANNER_ANALYSIS_VERSION_V4,
+  VISION_SYSTEM_PROMPT,
+  VISION_SYSTEM_PROMPT_V4,
+} from './scanner.prompt.js'
 
 const cacheSchema = z.discriminatedUnion('notFood', [
   z.object({ version: z.literal(2), notFood: z.literal(true) }),
@@ -101,6 +108,31 @@ function writeCache(fastify: FastifyInstance, hash: string, result: CacheResult)
   }
 }
 
+export type VisionPrompt = 'v3' | 'v4'
+type VisionDetail = 'low' | 'high'
+export type VisionEffort = 'low' | 'medium' | 'high'
+
+/** Teto de saída por esforço: reasoning tokens consomem o mesmo orçamento do JSON. */
+const MAX_TOKENS_BY_EFFORT: Record<VisionEffort, number> = {
+  low: 4000,
+  medium: 8000,
+  high: 12000,
+}
+
+/**
+ * Chave de cache por combinação prompt/detalhe/esforço. v3 com esforço low
+ * mantém exatamente as chaves legadas (rollback e produção inalterados).
+ */
+export function scannerCacheVersion(
+  prompt: VisionPrompt,
+  detail: VisionDetail,
+  effort: VisionEffort,
+): string {
+  if (prompt === 'v4') return `${SCANNER_ANALYSIS_VERSION_V4}:${detail}:${effort}`
+  const legacy = detail === 'high' ? `${SCANNER_ANALYSIS_VERSION}:high` : SCANNER_ANALYSIS_VERSION
+  return effort === 'low' ? legacy : `${legacy}:effort-${effort}`
+}
+
 /**
  * C8 (pente fino 25/11): vai ao modelo o mesmo JSON schema estrito, mas sem o
  * parser automático do SDK. Com ele, `completions.parse` rodava o schema
@@ -109,6 +141,22 @@ function writeCache(fastify: FastifyInstance, hash: string, result: CacheResult)
  */
 const { type, json_schema } = zodResponseFormat(visionAnalysisSchema, 'food_analysis')
 const VISION_RESPONSE_FORMAT = { type, json_schema }
+const v4Format = zodResponseFormat(visionAnalysisSchemaV4, 'food_analysis')
+const VISION_RESPONSE_FORMAT_V4 = { type: v4Format.type, json_schema: v4Format.json_schema }
+
+/**
+ * Única fonte do que muda por prompt/esforço na requisição. Produção e o
+ * avaliador usam a mesma função, então a medição reflete o que seria enviado.
+ */
+export function visionRequestOptions(prompt: VisionPrompt, effort: VisionEffort) {
+  const isV4 = prompt === 'v4'
+  return {
+    systemPrompt: isV4 ? VISION_SYSTEM_PROMPT_V4 : VISION_SYSTEM_PROMPT,
+    response_format: isV4 ? VISION_RESPONSE_FORMAT_V4 : VISION_RESPONSE_FORMAT,
+    max_tokens: MAX_TOKENS_BY_EFFORT[effort],
+    reasoning_effort: effort,
+  }
+}
 
 /**
  * Analisa a foto de um prato via OpenAI Vision e retorna a estimativa nutricional.
@@ -141,9 +189,10 @@ async function analyzePhotoCore(
   await checkDailyQuota(fastify, userId, 'vision')
 
   const detail = env.OPENAI_VISION_DETAIL
-  // Preserva o cache de low para rollback. High tem chave própria, inclusive para rejeições.
-  const cacheVersion =
-    detail === 'high' ? `${SCANNER_ANALYSIS_VERSION}:high` : SCANNER_ANALYSIS_VERSION
+  const effort = env.OPENAI_VISION_REASONING_EFFORT
+  // A chave vem de scannerCacheVersion (prompt, detalhe, esforço); v3 + low mantém as chaves legadas (rollback).
+  const options = visionRequestOptions(env.OPENAI_VISION_PROMPT, effort)
+  const cacheVersion = scannerCacheVersion(env.OPENAI_VISION_PROMPT, detail, effort)
   const hash = createHash('sha256').update(`${cacheVersion}:${imageDataUrl}`).digest('hex')
   const cached = await readCache(fastify, hash)
   if (cached) {
@@ -160,7 +209,7 @@ async function analyzePhotoCore(
       // I5.2: fallbacks do OpenRouter (spread não dispara excess-property check).
       ...buildModelsField(env.OPENAI_VISION_MODEL, env.OPENAI_FALLBACK_MODELS),
       messages: [
-        { role: 'system', content: VISION_SYSTEM_PROMPT },
+        { role: 'system', content: options.systemPrompt },
         {
           role: 'user',
           content: [
@@ -169,12 +218,12 @@ async function analyzePhotoCore(
           ],
         },
       ],
-      response_format: VISION_RESPONSE_FORMAT,
+      response_format: options.response_format,
       // GPT-5 (reasoning + visão): sem temperature custom e com teto folgado pra
       // os reasoning tokens não estourarem antes do JSON da análise.
-      max_tokens: 4000,
-      // Reasoning baixo: análise de foto não precisa raciocínio profundo e reduz latência.
-      reasoning_effort: 'low',
+      max_tokens: options.max_tokens,
+      // Padrão low: análise de foto não precisa raciocínio profundo e reduz latência.
+      reasoning_effort: options.reasoning_effort,
     })
 
     stage = 'response'
@@ -185,11 +234,18 @@ async function analyzePhotoCore(
       usage: completion.usage,
       finishReason: completion.choices[0]?.finish_reason ?? null,
     })
+    // Resposta cortada pelo teto de tokens nunca vira resultado parcial.
+    if (completion.choices[0]?.finish_reason === 'length')
+      throw new Error('Resposta da visão truncada (finish_reason length)')
     const parsed = completion.choices[0].message.parsed
     if (!parsed) throw new Error('OpenAI retornou análise vazia')
-    analysis = visionAnalysisReadSchema.parse(parsed)
+    analysis = (
+      env.OPENAI_VISION_PROMPT === 'v4' ? visionAnalysisReadSchemaV4 : visionAnalysisReadSchema
+    ).parse(parsed)
     if (analysis.is_food && analysis.items.length === 0) throw new Error('Análise sem alimentos')
   } catch (err) {
+    // O SDK lança isto no parse, antes de `stage` mudar: também é falha de resposta.
+    if (err instanceof LengthFinishReasonError) stage = 'response'
     // Erros do SDK podem incluir cabeçalhos e conteúdo devolvido pelo provedor.
     fastify.log.error(
       { stage, upstreamStatus: err instanceof APIError ? (err.status ?? null) : null },

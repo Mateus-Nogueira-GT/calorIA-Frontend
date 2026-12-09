@@ -3,7 +3,12 @@ import { dirname, extname, resolve } from 'node:path'
 import type { ChatCompletionCreateParamsNonStreaming } from 'openai/resources/chat/completions'
 import { z } from 'zod'
 import type { scanItemSchema } from '../src/modules/scanner/scanner.schemas.js'
-import { analyzePhoto } from '../src/modules/scanner/scanner.service.js'
+import {
+  type VisionEffort,
+  type VisionPrompt,
+  analyzePhoto,
+  visionRequestOptions,
+} from '../src/modules/scanner/scanner.service.js'
 import { AppError } from '../src/shared/errors.js'
 import { fakeFastify } from '../src/shared/testing/fake-fastify.js'
 
@@ -84,13 +89,41 @@ export function detailVariant(detail: Detail): Variant {
   return { name: detail, apply: (params) => withDetail(params, detail) }
 }
 
-const variantNames = ['low', 'high']
+const configVariants: Record<string, { prompt: VisionPrompt; effort: VisionEffort }> = {
+  'v3-low': { prompt: 'v3', effort: 'low' },
+  'v4-low': { prompt: 'v4', effort: 'low' },
+  'v4-medium': { prompt: 'v4', effort: 'medium' },
+}
+
+/**
+ * Troca prompt, schema, esforço e teto de saída; o detalhe da imagem fica como configurado.
+ * A resposta é lida pelo schema de env.OPENAI_VISION_PROMPT (analyzePhoto não muda). Os dois
+ * schemas de leitura só diferem em scaleReference, que o avaliador não lê: métricas idênticas.
+ */
+function configVariant(name: string): Variant {
+  const { prompt, effort } = configVariants[name]
+  return {
+    name,
+    apply: (params) => {
+      const { systemPrompt, ...options } = visionRequestOptions(prompt, effort)
+      if (params.messages.filter(({ role }) => role === 'system').length !== 1)
+        throw new Error('Esperada uma mensagem de sistema por chamada do scanner')
+      const messages = params.messages.map((message) =>
+        message.role === 'system' ? { ...message, content: systemPrompt } : message,
+      )
+      return { ...params, ...options, messages }
+    },
+  }
+}
 
 export function parseVariants(csv?: string): Variant[] {
   const names = (csv?.trim() ? csv : 'low,high').split(',').map((name) => name.trim())
-  if (new Set(names).size !== names.length || names.some((name) => !variantNames.includes(name)))
+  const known = (name: string) => name === 'low' || name === 'high' || name in configVariants
+  if (new Set(names).size !== names.length || !names.every(known))
     throw new Error('Variantes inválidas ou duplicadas')
-  return names.map((name) => detailVariant(name as Detail))
+  return names.map((name) =>
+    name in configVariants ? configVariant(name) : detailVariant(name as Detail),
+  )
 }
 
 function withDetail(params: unknown, detail: Detail): ChatCompletionCreateParamsNonStreaming {
