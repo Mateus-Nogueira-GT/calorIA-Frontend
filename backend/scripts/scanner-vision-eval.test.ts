@@ -10,11 +10,13 @@ import {
   VISION_SYSTEM_PROMPT,
   VISION_SYSTEM_PROMPT_V4,
 } from '../src/modules/scanner/scanner.prompt.js'
+import { __resetReferenceFoodsCache } from '../src/modules/scanner/scanner.reference.js'
 import { env } from '../src/shared/env.js'
 import {
   detailVariant,
   evaluatePhotos,
   loadPhotos,
+  loadReferenceRows,
   manifestSchema,
   parseGroup,
   parseVariants,
@@ -424,5 +426,107 @@ describe('parseVariants', () => {
   it('duplicadas e desconhecidas lançam', () => {
     expect(() => parseVariants('low,low')).toThrow()
     expect(() => parseVariants('medium')).toThrow()
+  })
+})
+
+describe('SCANNER_EVAL_REFERENCE', () => {
+  const rows = [
+    {
+      scanner_key: 'arroz_branco_cozido',
+      name: 'Arroz branco cozido',
+      calories: '128',
+      protein_g: '2.5',
+      carbs_g: 28.1,
+      fat_g: '0.2',
+      fiber_g: '1.6',
+      serving_label: 'colher de servir',
+      serving_size_g: '45',
+    },
+  ]
+  const rice = {
+    ...food,
+    name: 'Arroz',
+    weightGrams: 250,
+    calories: 500,
+    protein: 10,
+    carbs: 110,
+    fat: 2,
+    referenceKey: 'arroz_branco_cozido',
+  }
+  const withPrompt = async (prompt: 'v3' | 'v4', run: () => Promise<void>) => {
+    const previous = env.OPENAI_VISION_PROMPT
+    env.OPENAI_VISION_PROMPT = prompt
+    __resetReferenceFoodsCache()
+    try {
+      await run()
+    } finally {
+      env.OPENAI_VISION_PROMPT = previous
+    }
+  }
+
+  it('com SCANNER_EVAL_REFERENCE o item com chave usa a tabela', async () => {
+    await withPrompt('v4', async () => {
+      const requests: ChatCompletionCreateParamsNonStreaming[] = []
+      const results = await evaluatePhotos(
+        [photo],
+        async (params) => {
+          requests.push(params)
+          return completion([rice])
+        },
+        parseVariants('v4-low'),
+        rows,
+      )
+      const attempt = results[0].attempts['v4-low']
+      expect(attempt.predicted[0]).toMatchObject({ calories: 320 })
+      expect(attempt.score).toMatchObject({ tableItems: 1, predictedItems: 1 })
+      const system = requests[0].messages.find(({ role }) => role === 'system')
+      expect(String(system?.content)).toContain('arroz_branco_cozido — Arroz branco cozido')
+      expect(JSON.stringify(requests[0].response_format)).toContain('referenceKey')
+      expect(summarizeResults(results).holdout.variants['v4-low'].tableItemFraction).toBe(1)
+    })
+  })
+
+  it('sem SCANNER_EVAL_REFERENCE nada muda', async () => {
+    await withPrompt('v4', async () => {
+      const requests: ChatCompletionCreateParamsNonStreaming[] = []
+      const results = await evaluatePhotos(
+        [photo],
+        async (params) => {
+          requests.push(params)
+          return completion([rice])
+        },
+        parseVariants('v4-low'),
+      )
+      const attempt = results[0].attempts['v4-low']
+      expect(attempt.predicted[0]).toMatchObject({ calories: 500 })
+      expect(attempt.score.tableItems).toBe(0)
+      expect(JSON.stringify(requests[0])).not.toContain('referenceKey')
+      expect(requests[0].messages.find(({ role }) => role === 'system')?.content).toBe(
+        VISION_SYSTEM_PROMPT_V4,
+      )
+    })
+  })
+
+  it('exige OPENAI_VISION_PROMPT=v4 quando há referência', async () => {
+    await withPrompt('v3', async () => {
+      await expect(
+        evaluatePhotos([photo], async () => completion([rice]), parseVariants('v4-low'), rows),
+      ).rejects.toThrow()
+    })
+  })
+
+  it('loadReferenceRows valida o JSON antes de qualquer chamada', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ref-'))
+    try {
+      const good = join(dir, 'good.json')
+      const bad = join(dir, 'bad.json')
+      await writeFile(good, JSON.stringify(rows))
+      await writeFile(bad, JSON.stringify([{ ...rows[0], calories: 'abc' }]))
+      await expect(loadReferenceRows(good)).resolves.toHaveLength(1)
+      await expect(loadReferenceRows(bad)).rejects.toThrow()
+      await expect(loadReferenceRows(join(dir, 'missing.json'))).rejects.toThrow()
+    } finally {
+      await rm(dir, { recursive: true })
+    }
   })
 })

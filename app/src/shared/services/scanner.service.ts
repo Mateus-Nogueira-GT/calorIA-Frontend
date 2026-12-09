@@ -29,6 +29,10 @@ export interface ScanItem {
   reviewed?: boolean;
   /** Estimativa original da IA (peso e kcal), gravada só na análise; mede a correção do usuário. */
   aiEstimate?: { weightGrams: number; calories: number } | null;
+  /** Origem dos nutrientes: tabela de referência (TACO) × peso, ou estimativa da IA. Ausente em builds/respostas antigos. */
+  nutritionSource?: 'table' | 'ai';
+  /** Medida caseira do alimento da tabela (ex.: colher de servir, 45 g). */
+  householdMeasure?: { label: string; grams: number };
 }
 
 export interface ScanAlternative {

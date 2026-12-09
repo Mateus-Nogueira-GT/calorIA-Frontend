@@ -14,9 +14,11 @@ import {
   type ScanAlternative,
   type ScanResponse,
   type VisionAnalysis,
+  buildVisionAnalysisSchemaWithReference,
   scanItemSchema,
   visionAnalysisReadSchema,
   visionAnalysisReadSchemaV4,
+  visionAnalysisReadSchemaWithReference,
   visionAnalysisSchema,
   visionAnalysisSchemaV4,
   visionItemSchema,
@@ -27,24 +29,44 @@ import {
   SCANNER_ANALYSIS_VERSION_V4,
   VISION_SYSTEM_PROMPT,
   VISION_SYSTEM_PROMPT_V4,
+  referencePromptSection,
 } from './scanner.prompt.js'
+import { type ReferenceFood, loadReferenceFoods, nutritionFor } from './scanner.reference.js'
 
-const cacheSchema = z.discriminatedUnion('notFood', [
-  z.object({ version: z.literal(2), notFood: z.literal(true) }),
-  z.object({
-    version: z.literal(2),
-    notFood: z.literal(false),
-    items: z
-      .array(
-        scanItemSchema
-          .omit({ id: true })
-          .extend({ weightGrams: visionItemSchema.shape.weightGrams }),
-      )
-      .min(1)
-      .max(20),
-  }),
+const cacheItemV3 = scanItemSchema
+  .omit({ id: true })
+  .extend({ weightGrams: visionItemSchema.shape.weightGrams })
+// version 2 (Plano 2, sem tabela) não carrega a origem nem a medida caseira.
+const cacheItemV2 = cacheItemV3.omit({ nutritionSource: true, householdMeasure: true })
+
+/**
+ * version 2: caminho sem tabela de referência (v3, ou v4 sem a 037), mantido
+ * para o rollback reaproveitar as entradas. version 3: v4 com a tabela.
+ */
+const cacheSchema = z.union([
+  z.discriminatedUnion('notFood', [
+    z.object({ version: z.literal(2), notFood: z.literal(true) }),
+    z.object({
+      version: z.literal(2),
+      notFood: z.literal(false),
+      items: z.array(cacheItemV2).min(1).max(20),
+    }),
+  ]),
+  z.discriminatedUnion('notFood', [
+    z.object({ version: z.literal(3), notFood: z.literal(true) }),
+    z.object({
+      version: z.literal(3),
+      notFood: z.literal(false),
+      items: z.array(cacheItemV3).min(1).max(20),
+    }),
+  ]),
 ])
 type CacheResult = z.infer<typeof cacheSchema>
+type CacheVersion = CacheResult['version']
+
+type VisionAnalysisWithReference = Omit<VisionAnalysis, 'items'> & {
+  items: (VisionAnalysis['items'][number] & { referenceKey?: string | null })[]
+}
 
 /** Mesma tolerância da correção pelo coach (chat/meal-correction.ts). */
 const MACROS_WEIGHT_TOLERANCE = 1.05
@@ -68,14 +90,19 @@ function sanitizeAlternatives(item: VisionAnalysis['items'][number]): ScanAltern
   return out
 }
 
-async function readCache(fastify: FastifyInstance, hash: string): Promise<CacheResult | null> {
+/** Só devolve a entrada da versão esperada: os dois caminhos nunca leem o formato um do outro. */
+async function readCache(
+  fastify: FastifyInstance,
+  hash: string,
+  version: CacheVersion,
+): Promise<CacheResult | null> {
   try {
     const [row] = await fastify.db<{ result: CacheResult }[]>`
       SELECT result FROM scan_cache
       WHERE image_hash = ${hash} AND created_at > NOW() - interval '24 hours'
     `
     const cached = cacheSchema.safeParse(row?.result)
-    return cached.success ? cached.data : null
+    return cached.success && cached.data.version === version ? cached.data : null
   } catch (err) {
     fastify.log.warn(err, 'Falha ao ler scan_cache — seguindo sem cache')
     return null
@@ -122,15 +149,19 @@ const MAX_TOKENS_BY_EFFORT: Record<VisionEffort, number> = {
 /**
  * Chave de cache por combinação prompt/detalhe/esforço. v3 com esforço low
  * mantém exatamente as chaves legadas (rollback e produção inalterados).
+ * Com o fingerprint da tabela de referência (só v4), ganha `:ref-<fingerprint>`:
+ * mudar a tabela invalida as análises calculadas com a anterior.
  */
 export function scannerCacheVersion(
   prompt: VisionPrompt,
   detail: VisionDetail,
   effort: VisionEffort,
+  fingerprint?: string,
 ): string {
-  if (prompt === 'v4') return `${SCANNER_ANALYSIS_VERSION_V4}:${detail}:${effort}`
+  const ref = fingerprint ? `:ref-${fingerprint}` : ''
+  if (prompt === 'v4') return `${SCANNER_ANALYSIS_VERSION_V4}:${detail}:${effort}${ref}`
   const legacy = detail === 'high' ? `${SCANNER_ANALYSIS_VERSION}:high` : SCANNER_ANALYSIS_VERSION
-  return effort === 'low' ? legacy : `${legacy}:effort-${effort}`
+  return `${effort === 'low' ? legacy : `${legacy}:effort-${effort}`}${ref}`
 }
 
 /**
@@ -144,15 +175,59 @@ const VISION_RESPONSE_FORMAT = { type, json_schema }
 const v4Format = zodResponseFormat(visionAnalysisSchemaV4, 'food_analysis')
 const VISION_RESPONSE_FORMAT_V4 = { type: v4Format.type, json_schema: v4Format.json_schema }
 
+type VisionReference = { foods: ReferenceFood[]; fingerprint: string }
+type ReferenceRequest = {
+  systemPrompt: string
+  response_format: typeof VISION_RESPONSE_FORMAT
+}
+
+/** Prompt e schema com a tabela, por fingerprint; guarda só os últimos 4. */
+const referenceRequests = new Map<string, ReferenceRequest>()
+const REFERENCE_REQUESTS_MAX = 4
+
+function referenceRequest({ foods, fingerprint }: VisionReference): ReferenceRequest {
+  const hit = referenceRequests.get(fingerprint)
+  if (hit) return hit
+  const keys = foods.map((food) => food.key) as [string, ...string[]]
+  const format = zodResponseFormat(buildVisionAnalysisSchemaWithReference(keys), 'food_analysis')
+  const built = {
+    systemPrompt: `${VISION_SYSTEM_PROMPT_V4}\n\n${referencePromptSection(foods)}`,
+    response_format: { type: format.type, json_schema: format.json_schema },
+  }
+  referenceRequests.set(fingerprint, built)
+  if (referenceRequests.size > REFERENCE_REQUESTS_MAX) {
+    const oldest = referenceRequests.keys().next().value
+    if (oldest !== undefined) referenceRequests.delete(oldest)
+  }
+  return built
+}
+
+/** A tabela só entra com o prompt v4 e pelo menos um alimento carregado. */
+function usesReference(
+  prompt: VisionPrompt,
+  reference?: VisionReference,
+): reference is VisionReference {
+  return prompt === 'v4' && reference !== undefined && reference.foods.length > 0
+}
+
 /**
  * Única fonte do que muda por prompt/esforço na requisição. Produção e o
  * avaliador usam a mesma função, então a medição reflete o que seria enviado.
+ * Com `reference` (só v4, lista não vazia), o prompt ganha a seção da tabela e
+ * o schema ganha `referenceKey`; sem ela, a requisição é a do Plano 2.
  */
-export function visionRequestOptions(prompt: VisionPrompt, effort: VisionEffort) {
+export function visionRequestOptions(
+  prompt: VisionPrompt,
+  effort: VisionEffort,
+  reference?: VisionReference,
+) {
   const isV4 = prompt === 'v4'
+  const withReference = usesReference(prompt, reference) ? referenceRequest(reference) : null
   return {
-    systemPrompt: isV4 ? VISION_SYSTEM_PROMPT_V4 : VISION_SYSTEM_PROMPT,
-    response_format: isV4 ? VISION_RESPONSE_FORMAT_V4 : VISION_RESPONSE_FORMAT,
+    systemPrompt:
+      withReference?.systemPrompt ?? (isV4 ? VISION_SYSTEM_PROMPT_V4 : VISION_SYSTEM_PROMPT),
+    response_format:
+      withReference?.response_format ?? (isV4 ? VISION_RESPONSE_FORMAT_V4 : VISION_RESPONSE_FORMAT),
     max_tokens: MAX_TOKENS_BY_EFFORT[effort],
     reasoning_effort: effort,
   }
@@ -190,18 +265,24 @@ async function analyzePhotoCore(
 
   const detail = env.OPENAI_VISION_DETAIL
   const effort = env.OPENAI_VISION_REASONING_EFFORT
-  // A chave vem de scannerCacheVersion (prompt, detalhe, esforço); v3 + low mantém as chaves legadas (rollback).
-  const options = visionRequestOptions(env.OPENAI_VISION_PROMPT, effort)
-  const cacheVersion = scannerCacheVersion(env.OPENAI_VISION_PROMPT, detail, effort)
+  const prompt = env.OPENAI_VISION_PROMPT
+  // Tabela de referência só no v4; antes do cache, porque o fingerprint faz parte da chave.
+  const loaded = prompt === 'v4' ? await loadReferenceFoods(fastify) : undefined
+  const reference = usesReference(prompt, loaded) ? loaded : undefined
+  const foodsByKey = new Map(reference?.foods.map((food) => [food.key, food]))
+  const version: CacheVersion = reference ? 3 : 2
+  // A chave vem de scannerCacheVersion (prompt, detalhe, esforço, tabela); v3 + low mantém as chaves legadas (rollback).
+  const options = visionRequestOptions(prompt, effort, reference)
+  const cacheVersion = scannerCacheVersion(prompt, detail, effort, reference?.fingerprint)
   const hash = createHash('sha256').update(`${cacheVersion}:${imageDataUrl}`).digest('hex')
-  const cached = await readCache(fastify, hash)
+  const cached = await readCache(fastify, hash, version)
   if (cached) {
     if (cached.notFood)
       throw new AppError(422, 'NOT_FOOD', 'Não identificamos comida nesta imagem.')
     return { items: cached.items.map((item) => ({ id: randomUUID(), ...item })) }
   }
 
-  let analysis: VisionAnalysis
+  let analysis: VisionAnalysisWithReference
   let stage: 'provider' | 'response' = 'provider'
   try {
     const completion = await fastify.openai.beta.chat.completions.parse({
@@ -240,7 +321,11 @@ async function analyzePhotoCore(
     const parsed = completion.choices[0].message.parsed
     if (!parsed) throw new Error('OpenAI retornou análise vazia')
     analysis = (
-      env.OPENAI_VISION_PROMPT === 'v4' ? visionAnalysisReadSchemaV4 : visionAnalysisReadSchema
+      reference
+        ? visionAnalysisReadSchemaWithReference
+        : prompt === 'v4'
+          ? visionAnalysisReadSchemaV4
+          : visionAnalysisReadSchema
     ).parse(parsed)
     if (analysis.is_food && analysis.items.length === 0) throw new Error('Análise sem alimentos')
   } catch (err) {
@@ -255,17 +340,28 @@ async function analyzePhotoCore(
   }
 
   if (!analysis.is_food) {
-    writeCache(fastify, hash, { version: 2, notFood: true })
+    writeCache(fastify, hash, { version, notFood: true })
     throw new AppError(422, 'NOT_FOOD', 'Não identificamos comida nesta imagem.')
   }
 
-  const items = analysis.items.map((item) => ({
-    name: item.name,
-    weightGrams: item.weightGrams,
-    // Uma panela pode exceder o teto de uma porção sem ser uma saída absurda.
-    ...sanitizeVisionResult(item, Math.max(VISION_MAX_KCAL, item.weightGrams * 9)),
-    alternatives: sanitizeAlternatives(item),
-  }))
-  writeCache(fastify, hash, { version: 2, notFood: false, items })
+  const items = analysis.items.map((item) => {
+    // Chave ausente, null ou fora da tabela: valores do modelo.
+    const food = item.referenceKey ? foodsByKey.get(item.referenceKey) : undefined
+    // Tabela × peso substitui os nutrientes antes do saneamento (mesmo teto); confiança fica.
+    const values = food ? { ...item, ...nutritionFor(food, item.weightGrams) } : item
+    return {
+      name: item.name,
+      weightGrams: item.weightGrams,
+      // Uma panela pode exceder o teto de uma porção sem ser uma saída absurda.
+      ...sanitizeVisionResult(values, Math.max(VISION_MAX_KCAL, item.weightGrams * 9), {
+        skipKcalMismatch: food !== undefined,
+      }),
+      alternatives: sanitizeAlternatives(item),
+      // Sem tabela em uso, a resposta é a do Plano 2 (sem nutritionSource).
+      ...(reference && { nutritionSource: food ? ('table' as const) : ('ai' as const) }),
+      ...(food?.household && { householdMeasure: food.household }),
+    }
+  })
+  writeCache(fastify, hash, { version, notFood: false, items })
   return { items: items.map((item) => ({ id: randomUUID(), ...item })) }
 }

@@ -6,10 +6,15 @@ import {
   serializerCompiler,
   validatorCompiler,
 } from 'fastify-type-provider-zod'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { env } from '../../shared/env.js'
 import { AppError } from '../../shared/errors.js'
-import { fakeFastify } from '../../shared/testing/fake-fastify.js'
+import { type DbRoute, fakeFastify } from '../../shared/testing/fake-fastify.js'
+import { __resetReferenceFoodsCache } from './scanner.reference.js'
 import scannerRoutes, { GUEST_SCANS_PER_HOUR } from './scanner.routes.js'
+import { scanResponseSchema } from './scanner.schemas.js'
+
+beforeEach(() => __resetReferenceFoodsCache())
 
 const USER = '11111111-1111-1111-1111-111111111111'
 const IMG = 'data:image/jpeg;base64,AAAA'
@@ -30,9 +35,9 @@ const analysis = {
 }
 
 /** App mínimo: JWT simétrico, rate limit, db/openai falsos e o error handler do server.ts. */
-async function buildTestApp() {
-  const fake = fakeFastify([], {
-    parse: async () => ({ choices: [{ message: { parsed: analysis } }], usage: null }),
+async function buildTestApp(routes: DbRoute[] = [], parsed: unknown = analysis) {
+  const fake = fakeFastify(routes, {
+    parse: async () => ({ choices: [{ message: { parsed } }], usage: null }),
   })
   const app = Fastify().withTypeProvider<ZodTypeProvider>()
   app.setValidatorCompiler(validatorCompiler)
@@ -118,5 +123,67 @@ describe('POST /scanner/analyze', () => {
     expect(res.statusCode).toBe(200)
     const quota = fake.calls.find((c) => c.sql.includes('FROM ai_usage'))
     expect(quota?.params).toContain(USER)
+  })
+})
+
+describe('nutrientes pela tabela na resposta da rota (Plano 3)', () => {
+  it('resposta inclui nutritionSource e householdMeasure e continua válida no scanResponseSchema', async () => {
+    const previous = env.OPENAI_VISION_PROMPT
+    try {
+      env.OPENAI_VISION_PROMPT = 'v4'
+      const routes: DbRoute[] = [
+        ['information_schema', [{ n: 1 }]],
+        [
+          'FROM foods',
+          [
+            {
+              scanner_key: 'arroz_branco_cozido',
+              name: 'Arroz branco cozido',
+              calories: '128',
+              protein_g: '2.5',
+              carbs_g: '28.1',
+              fat_g: '0.2',
+              fiber_g: '1.6',
+              serving_label: 'colher de servir',
+              serving_size_g: '45',
+            },
+          ],
+        ],
+      ]
+      const base = { carbs: 30, protein: 3, fat: 1, fiber: 2, confidence: 0.9, alternatives: [] }
+      const parsed = {
+        scaleReference: 'prato',
+        is_food: true,
+        items: [
+          {
+            ...base,
+            name: 'Arroz',
+            weightGrams: 250,
+            calories: 500,
+            referenceKey: 'arroz_branco_cozido',
+          },
+          { ...base, name: 'Molho', weightGrams: 50, calories: 150, referenceKey: null },
+        ],
+      }
+      const { app } = await buildTestApp(routes, parsed)
+      const res = await app.inject({
+        method: 'POST',
+        url: '/scanner/analyze-guest',
+        payload: { image: IMG },
+      })
+      expect(res.statusCode).toBe(200)
+      const body = res.json()
+      expect(body.items[0]).toMatchObject({
+        calories: 320,
+        nutritionSource: 'table',
+        householdMeasure: { label: 'colher de servir', grams: 45 },
+      })
+      expect(body.items[1].nutritionSource).toBe('ai')
+      expect(body.items[1]).not.toHaveProperty('householdMeasure')
+      expect(scanResponseSchema.safeParse(body).success).toBe(true)
+      expect(JSON.stringify(body)).not.toContain('referenceKey')
+    } finally {
+      env.OPENAI_VISION_PROMPT = previous
+    }
   })
 })

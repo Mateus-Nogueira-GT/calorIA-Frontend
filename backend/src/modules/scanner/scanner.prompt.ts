@@ -1,3 +1,5 @@
+import type { ReferenceFood } from './scanner.reference.js'
+
 /** Mudanças no contrato/prompt exigem nova versão de cache. */
 export const SCANNER_ANALYSIS_VERSION = 'items-weight-alt-v3'
 export const SCANNER_ANALYSIS_VERSION_V4 = 'items-weight-alt-v4'
@@ -26,3 +28,18 @@ export const VISION_SYSTEM_PROMPT_V4 = `${VISION_SYSTEM_PROMPT}
 - Converta o volume em gramas pela densidade típica do alimento preparado. Grão solto, como arroz, é menos denso que purê ou carne.
 - Sem referência, use scaleReference = \`nenhuma\` e confidence de no máximo 0,6.
 - Não arredonde para 100, 150 ou 200 g por padrão: informe o valor estimado.`
+
+/**
+ * Plano 3: seção anexada ao prompt v4 quando a tabela de referência está
+ * carregada. Uma linha `chave — nome` por alimento. Mudar este texto exige
+ * nova versão de cache (o fingerprint cobre só o conteúdo da tabela).
+ */
+export function referencePromptSection(foods: ReferenceFood[]): string {
+  const lines = foods.map((food) => `- ${food.key} — ${food.name}`).join('\n')
+  return `## TABELA DE REFERÊNCIA
+- Para cada item, preencha referenceKey com a chave da lista abaixo somente quando o alimento visível for o mesmo alimento, no mesmo preparo (ex.: cozido, frito, grelhado, assado, cru), da linha escolhida; caso contrário, null.
+- Na dúvida entre duas linhas, ou se o item for uma preparação misturada, use null.
+- weightGrams continua sendo o peso estimado na foto; os nutrientes do item continuam obrigatórios.
+
+${lines}`
+}

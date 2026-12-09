@@ -49,7 +49,7 @@
 - [ ] **Step 3: Escrever a migração.** Use `ADD COLUMN IF NOT EXISTS scanner_key` com índice único, e depois `INSERT … ON CONFLICT (name) DO UPDATE` para cobrir as linhas da 009 de mesmo nome. Alvo de cobertura (chave → descrição da TACO a procurar):
   - Cereais e massas: `arroz_branco_cozido`, `arroz_integral_cozido`, `macarrao_cozido`, `cuscuz_milho`, `farofa`, `tapioca`, `pao_frances`, `pao_forma`, `pao_de_queijo`.
   - Leguminosas: `feijao_carioca_cozido`, `feijao_preto_cozido`, `lentilha_cozida`, `grao_de_bico_cozido`.
-  - Carnes e ovos: `frango_peito_grelhado`, `frango_coxa_assada`, `frango_empanado_frito`, `patinho_grelhado`, `contra_file_grelhado`, `alcatra_grelhada`, `carne_moida_refogada`, `linguica_grelhada`, `lombo_porco_assado`, `bisteca_porco_frita`, `hamburguer_grelhado`, `tilapia_grelhada`, `salmao_grelhado`, `sardinha_frita`, `ovo_cozido`, `ovo_frito`.
+  - Carnes e ovos: `frango_peito_grelhado`, `frango_coxa_assada`, `frango_empanado_frito`, `patinho_grelhado`, `contra_file_grelhado`, `alcatra_grelhada`, `carne_moida_cozida`, `linguica_grelhada`, `lombo_porco_assado`, `bisteca_porco_frita`, `hamburguer_grelhado`, `tilapia_grelhada`, `salmao_grelhado`, `sardinha_frita`, `ovo_cozido`, `ovo_frito`.
   - Tubérculos: `batata_cozida`, `batata_frita`, `pure_batata`, `batata_doce_cozida`, `mandioca_cozida`, `mandioca_frita`.
   - Hortaliças: `alface`, `tomate`, `cenoura_crua`, `cenoura_cozida`, `brocolis_cozido`, `abobrinha_refogada`, `couve_refogada`, `beterraba_cozida`.
   - Lácteos: `mucarela`, `queijo_minas_frescal`, `iogurte_natural`, `presunto`.

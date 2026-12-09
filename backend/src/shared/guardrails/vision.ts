@@ -18,6 +18,8 @@ export function sanitizeVisionResult(
     confidence: number
   },
   maxCalories = VISION_MAX_KCAL,
+  /** skipKcalMismatch: kcal vindo da tabela (TACO) já é confiável; só a conta 4/4/9 é dispensada. */
+  options: { skipKcalMismatch?: boolean } = {},
 ): {
   calories: number
   protein: number
@@ -35,6 +37,7 @@ export function sanitizeVisionResult(
 
   const expected = kcalFromMacros(protein, carbs, fat)
   if (
+    !options.skipKcalMismatch &&
     expected > 0 &&
     Math.abs(calories - expected) / Math.max(calories, 1) > KCAL_MISMATCH_TOLERANCE
   ) {

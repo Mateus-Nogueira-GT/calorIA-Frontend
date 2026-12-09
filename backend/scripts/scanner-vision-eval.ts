@@ -2,6 +2,10 @@ import { readFile } from 'node:fs/promises'
 import { dirname, extname, resolve } from 'node:path'
 import type { ChatCompletionCreateParamsNonStreaming } from 'openai/resources/chat/completions'
 import { z } from 'zod'
+import {
+  __resetReferenceFoodsCache,
+  loadReferenceFoods,
+} from '../src/modules/scanner/scanner.reference.js'
 import type { scanItemSchema } from '../src/modules/scanner/scanner.schemas.js'
 import {
   type VisionEffort,
@@ -9,8 +13,9 @@ import {
   analyzePhoto,
   visionRequestOptions,
 } from '../src/modules/scanner/scanner.service.js'
+import { env } from '../src/shared/env.js'
 import { AppError } from '../src/shared/errors.js'
-import { fakeFastify } from '../src/shared/testing/fake-fastify.js'
+import { type DbRoute, fakeFastify } from '../src/shared/testing/fake-fastify.js'
 
 const labels = z
   .object({
@@ -47,9 +52,44 @@ export const manifestSchema = z
   )
 type Labels = z.infer<typeof labels>
 type Detail = 'low' | 'high'
+type Reference = Awaited<ReturnType<typeof loadReferenceFoods>>
 export type Variant = {
   name: string
-  apply: (params: ChatCompletionCreateParamsNonStreaming) => ChatCompletionCreateParamsNonStreaming
+  /** `reference`: tabela carregada (só com SCANNER_EVAL_REFERENCE); variantes v4 a enviam como a produção. */
+  apply: (
+    params: ChatCompletionCreateParamsNonStreaming,
+    reference?: Reference,
+  ) => ChatCompletionCreateParamsNonStreaming
+}
+
+const num = z.union([
+  z.number().finite(),
+  z.string().trim().min(1).pipe(z.coerce.number().finite()),
+])
+/** Linhas de `foods` exatamente como o SELECT de loadReferenceFoods as devolve. */
+const referenceRowsSchema = z
+  .array(
+    z.object({
+      scanner_key: z.string().min(1),
+      name: z.string().min(1),
+      calories: num.nullable(),
+      protein_g: num.nullable(),
+      carbs_g: num.nullable(),
+      fat_g: num.nullable(),
+      fiber_g: num.nullable(),
+      serving_label: z.string().nullable(),
+      serving_size_g: num.nullable(),
+    }),
+  )
+  .min(1)
+export type ReferenceRows = z.input<typeof referenceRowsSchema>
+
+/** SCANNER_EVAL_REFERENCE: valida antes de qualquer chamada paga; erros não carregam o conteúdo. */
+export async function loadReferenceRows(file: string): Promise<ReferenceRows> {
+  const raw: unknown = JSON.parse(await readFile(file, 'utf8'))
+  if (!referenceRowsSchema.safeParse(raw).success)
+    throw new Error('Referência de avaliação inválida')
+  return raw as ReferenceRows // linhas cruas, como o banco as devolveria
 }
 type Item = z.infer<typeof scanItemSchema>
 type Outcome = 'food' | 'not_food' | 'technical_error'
@@ -104,8 +144,12 @@ function configVariant(name: string): Variant {
   const { prompt, effort } = configVariants[name]
   return {
     name,
-    apply: (params) => {
-      const { systemPrompt, ...options } = visionRequestOptions(prompt, effort)
+    apply: (params, reference) => {
+      const { systemPrompt, ...options } = visionRequestOptions(
+        prompt,
+        effort,
+        prompt === 'v4' ? reference : undefined,
+      )
       if (params.messages.filter(({ role }) => role === 'system').length !== 1)
         throw new Error('Esperada uma mensagem de sistema por chamada do scanner')
       const messages = params.messages.map((message) =>
@@ -146,13 +190,25 @@ function withDetail(params: unknown, detail: Detail): ChatCompletionCreateParams
   return { ...request, messages: updated }
 }
 
-async function runAttempt(image: string, variant: Variant, ask: AskProvider) {
+async function runAttempt(
+  image: string,
+  variant: Variant,
+  ask: AskProvider,
+  referenceRows?: ReferenceRows,
+) {
   let metadata: z.infer<typeof metadataSchema> = {}
   let providerFailed = false
   let upstreamStatus: number | null = null
-  const { fastify } = fakeFastify([], {
+  // Mesmas consultas de loadReferenceFoods: detecção da coluna e SELECT das linhas.
+  const routes: DbRoute[] = referenceRows
+    ? [
+        ['information_schema', [{ n: 1 }]],
+        ['FROM foods', referenceRows],
+      ]
+    : []
+  const { fastify } = fakeFastify(routes, {
     parse: async (params) => {
-      const request = variant.apply(params as ChatCompletionCreateParamsNonStreaming)
+      const request = variant.apply(params as ChatCompletionCreateParamsNonStreaming, reference)
       try {
         const completion = await ask(request)
         const parsed = metadataSchema.safeParse(completion)
@@ -166,6 +222,9 @@ async function runAttempt(image: string, variant: Variant, ask: AskProvider) {
       }
     },
   })
+  // Cache zerado a cada tentativa: as variantes não compartilham a tabela carregada.
+  __resetReferenceFoodsCache()
+  const reference = referenceRows ? await loadReferenceFoods(fastify) : undefined
   const startedAt = performance.now()
   let items: Item[] = []
   let outcome: Outcome
@@ -252,6 +311,7 @@ export function score(expected: Labels['expected'], attempt: Pick<Attempt, 'item
     caloriesPercentErrors,
     expectedItems: technicalError ? 0 : expected.length,
     predictedItems: attempt.items.length,
+    tableItems: attempt.items.filter((item) => item.nutritionSource === 'table').length,
     foodPhoto: expected.length > 0,
     falseRejection: expected.length > 0 && attempt.outcome === 'not_food',
     falseAcceptance: expected.length === 0 && attempt.outcome === 'food',
@@ -342,7 +402,11 @@ export async function evaluatePhotos(
   photos: Awaited<ReturnType<typeof loadPhotos>>,
   ask: AskProvider,
   variants: Variant[],
+  referenceRows?: ReferenceRows,
 ) {
+  // A produção só lê a tabela com o prompt v4; sem isso o resultado não seria o da produção.
+  if (referenceRows && env.OPENAI_VISION_PROMPT !== 'v4')
+    throw new Error('SCANNER_EVAL_REFERENCE requer OPENAI_VISION_PROMPT=v4')
   const names = variants.map(({ name }) => name)
   if (variants.length === 0 || new Set(names).size !== names.length)
     throw new Error('Variantes inválidas ou duplicadas')
@@ -353,7 +417,8 @@ export async function evaluatePhotos(
     const shift = index % variants.length
     const order = [...variants.slice(shift), ...variants.slice(0, shift)]
     const ran = new Map<string, Attempt>()
-    for (const variant of order) ran.set(variant.name, await runAttempt(image, variant, ask))
+    for (const variant of order)
+      ran.set(variant.name, await runAttempt(image, variant, ask, referenceRows))
     const attempts = Object.fromEntries(
       names.map((name) => [name, reportAttempt(expected, ran.get(name) as Attempt)]),
     )
@@ -385,12 +450,15 @@ function summarize(attempts: Report[]) {
   const matches = sum(attempts.map(({ score }) => score.matches))
   const foodPhotos = count(({ score }) => score.foodPhoto)
   const foodErrors = count(({ score }) => score.foodPhotoWithError)
+  const tableItems = sum(attempts.map(({ score }) => score.tableItems))
   return {
     photos: attempts.length,
     foodPhotos,
     foodErrors,
     foodPhotoErrorRate: ratio(foodErrors, foodPhotos),
     precision: ratio(matches, sum(attempts.map(({ score }) => score.predictedItems))),
+    tableItems,
+    tableItemFraction: ratio(tableItems, sum(attempts.map(({ score }) => score.predictedItems))),
     recall: ratio(matches, sum(attempts.map(({ score }) => score.expectedItems))),
     omissions: sum(attempts.map(({ score }) => score.omissions)),
     suspectedSwaps: count(({ score }) => score.photosWithSuspectedSwap),
