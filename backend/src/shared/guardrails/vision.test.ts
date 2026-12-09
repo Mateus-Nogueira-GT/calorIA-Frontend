@@ -99,4 +99,26 @@ describe('sanitizeVisionResult (OP3)', () => {
         .confidence,
     ).toBe(1)
   })
+
+  it('skipKcalMismatch mantém a kcal informada, mas só dispensa essa regra', () => {
+    // alface 50 g da tabela: 6 kcal; 4/4/9 daria 8.
+    const lettuce = { calories: 6, protein: 1, carbs: 1, fat: 0, confidence: 0.9 }
+    expect(sanitizeVisionResult(lettuce).calories).toBe(8)
+    expect(sanitizeVisionResult(lettuce, undefined, { skipKcalMismatch: true }).calories).toBe(6)
+    // arredonda e zera negativos como sempre
+    const r = sanitizeVisionResult(
+      { calories: 5.6, protein: -1, carbs: 1.4, fat: 0, confidence: 0.9 },
+      undefined,
+      { skipKcalMismatch: true },
+    )
+    expect(r).toMatchObject({ calories: 6, protein: 0, carbs: 1 })
+    // o teto continua valendo
+    const capped = sanitizeVisionResult(
+      { calories: 40000, protein: 2000, carbs: 5000, fat: 1333, confidence: 0.9 },
+      undefined,
+      { skipKcalMismatch: true },
+    )
+    expect(capped.calories).toBe(3000)
+    expect(capped.protein).toBe(150)
+  })
 })

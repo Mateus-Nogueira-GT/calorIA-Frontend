@@ -353,7 +353,9 @@ async function analyzePhotoCore(
       name: item.name,
       weightGrams: item.weightGrams,
       // Uma panela pode exceder o teto de uma porção sem ser uma saída absurda.
-      ...sanitizeVisionResult(values, Math.max(VISION_MAX_KCAL, item.weightGrams * 9)),
+      ...sanitizeVisionResult(values, Math.max(VISION_MAX_KCAL, item.weightGrams * 9), {
+        skipKcalMismatch: food !== undefined,
+      }),
       alternatives: sanitizeAlternatives(item),
       // Sem tabela em uso, a resposta é a do Plano 2 (sem nutritionSource).
       ...(reference && { nutritionSource: food ? ('table' as const) : ('ai' as const) }),

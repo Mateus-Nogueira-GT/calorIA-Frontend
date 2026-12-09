@@ -855,6 +855,36 @@ describe('nutrientes pela tabela de referência (Plano 3)', () => {
     expect(r.items[0]).not.toHaveProperty('householdMeasure')
   })
 
+  it('kcal da tabela não é trocado pela conta 4/4/9', async () => {
+    // Tomate-like por 100 g: 14,5 kcal; a 150 g são 22 kcal e a conta 4/4/9 daria 28 (> 25% de diferença).
+    const rows = [
+      {
+        scanner_key: 'tomate_cru',
+        name: 'Tomate cru',
+        calories: '14.5',
+        protein_g: '1.1',
+        carbs_g: '3.1',
+        fat_g: '0.2',
+        fiber_g: '1.2',
+        serving_label: null,
+        serving_size_g: null,
+      },
+    ]
+    const { fastify } = fakeFastify(
+      [
+        ['information_schema', [{ n: 1 }]],
+        ['FROM foods', rows],
+      ],
+      parseReturning(
+        refAnalysis([
+          item({ name: 'Tomate', weightGrams: 150, calories: 40, referenceKey: 'tomate_cru' }),
+        ]),
+      ),
+    )
+    const r = await analyzePhoto(fastify, IMG, null)
+    expect(r.items[0]).toMatchObject({ calories: 22, nutritionSource: 'table' })
+  })
+
   it('referenceKey null mantém os valores do modelo com nutritionSource ai', async () => {
     const { fastify } = fakeFastify(
       withReference(),
