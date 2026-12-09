@@ -7,6 +7,10 @@ import OpenAI from 'openai'
 import type { ChatCompletionCreateParamsNonStreaming } from 'openai/resources/chat/completions'
 import { describe, expect, it } from 'vitest'
 import {
+  VISION_SYSTEM_PROMPT,
+  VISION_SYSTEM_PROMPT_V4,
+} from '../src/modules/scanner/scanner.prompt.js'
+import {
   detailVariant,
   evaluatePhotos,
   loadPhotos,
@@ -320,7 +324,73 @@ describe('avaliação do scanner', () => {
   })
 })
 
+describe('variantes de prompt e raciocínio', () => {
+  const capture = async (name: string, answer: unknown = completion([food])) => {
+    const requests: ChatCompletionCreateParamsNonStreaming[] = []
+    const results = await evaluatePhotos(
+      [photo],
+      async (params) => {
+        requests.push(params)
+        return answer
+      },
+      parseVariants(name),
+    )
+    return { request: requests[0], results }
+  }
+  const systemMessages = (request: ChatCompletionCreateParamsNonStreaming) =>
+    request.messages.filter(({ role }) => role === 'system')
+
+  it('variante v4-medium envia prompt v4, reasoning medium e max_tokens 8000', async () => {
+    const { request } = await capture('v4-medium')
+    expect(systemMessages(request)).toEqual([{ role: 'system', content: VISION_SYSTEM_PROMPT_V4 }])
+    expect(request.reasoning_effort).toBe('medium')
+    expect(request.max_tokens).toBe(8000)
+    expect(JSON.stringify(request.response_format)).toContain('scaleReference')
+    expect(JSON.stringify(request)).toContain('"detail":"high"')
+  })
+
+  it('v4-low envia prompt v4 com reasoning low e max_tokens 4000', async () => {
+    const { request } = await capture('v4-low')
+    expect(systemMessages(request)).toEqual([{ role: 'system', content: VISION_SYSTEM_PROMPT_V4 }])
+    expect(request.reasoning_effort).toBe('low')
+    expect(request.max_tokens).toBe(4000)
+    expect(JSON.stringify(request.response_format)).toContain('scaleReference')
+  })
+
+  it('v3-low envia o mesmo que a produção envia com o padrão', async () => {
+    const { request } = await capture('v3-low')
+    expect(systemMessages(request)).toEqual([{ role: 'system', content: VISION_SYSTEM_PROMPT }])
+    expect(request.reasoning_effort).toBe('low')
+    expect(request.max_tokens).toBe(4000)
+    expect(JSON.stringify(request.response_format)).not.toContain('scaleReference')
+  })
+
+  it('resposta v4 com scaleReference passa pelo analyzePhoto como comida', async () => {
+    const { results } = await capture(
+      'v4-medium',
+      completion([{ ...food, scaleReference: 'prato' }]),
+    )
+    expect(results[0].attempts['v4-medium'].outcome).toBe('food')
+  })
+
+  it('recusa requisição sem exatamente uma mensagem de sistema', () => {
+    const [variant] = parseVariants('v4-low')
+    expect(() =>
+      variant.apply({ model: 'm', messages: [{ role: 'user', content: 'x' }] }),
+    ).toThrow()
+  })
+})
+
 describe('parseVariants', () => {
+  it('aceita v3-low, v4-low e v4-medium e recusa nomes desconhecidos', () => {
+    expect(parseVariants('v3-low,v4-low,v4-medium').map(({ name }) => name)).toEqual([
+      'v3-low',
+      'v4-low',
+      'v4-medium',
+    ])
+    expect(() => parseVariants('v4-high')).toThrow()
+    expect(() => parseVariants('v4-low,v4-low')).toThrow()
+  })
   it('padrão low,high para ausente ou vazio', () => {
     expect(parseVariants().map(({ name }) => name)).toEqual(['low', 'high'])
     expect(parseVariants(undefined).map(({ name }) => name)).toEqual(['low', 'high'])

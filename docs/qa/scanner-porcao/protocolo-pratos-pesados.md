@@ -65,7 +65,7 @@ AI_MODEL_SMOKE=1 SCANNER_EVAL_GROUP=holdout SCANNER_EVAL_VARIANTS=high npx tsx s
 ```
 
 - `<máx>` é o limite explícito de chamadas. Chamadas = fotos × variantes. Com 40 fotos e `high`: 40. Com `low,high` (padrão): 80.
-- `SCANNER_EVAL_VARIANTS` aceita `low`, `high` ou `low,high`.
+- `SCANNER_EVAL_VARIANTS` aceita `low`, `high` (detalhe da imagem), `v3-low`, `v4-low` e `v4-medium` (prompt + raciocínio, detalhe conforme a configuração), em lista separada por vírgula (padrão `low,high`).
 - A saída traz `summary` por variante e por grupo (`development`/`holdout`), com `weightMeanAbsolutePercentError` e `caloriesMeanAbsolutePercentError`.
 - `SCANNER_EVAL_GROUP` aceita `development` ou `holdout`; ausente = todos os casos. Valor desconhecido aborta antes de qualquer chamada. O filtro vale antes do limite `<máx>`.
 - Itere só com `SCANNER_EVAL_GROUP=development`. Rode o `holdout` uma vez, ao fim.
