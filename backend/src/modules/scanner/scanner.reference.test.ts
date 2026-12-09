@@ -117,6 +117,28 @@ describe('loadReferenceFoods', () => {
     expect(second.fingerprint).toBe(first.fingerprint)
   })
 
+  it('após erro recua: não consulta de novo antes de 30 s, e consulta depois', async () => {
+    let fail = true
+    const { fastify, calls } = fakeFastify([
+      COLS,
+      [
+        'FROM foods',
+        () => {
+          if (fail) throw new Error('boom')
+          return [ROW]
+        },
+      ],
+    ])
+    expect((await loadReferenceFoods(fastify)).foods).toEqual([])
+    const before = calls.length
+    fail = false
+    vi.setSystemTime(Date.now() + 29_000)
+    expect((await loadReferenceFoods(fastify)).foods).toEqual([])
+    expect(calls.length).toBe(before)
+    vi.setSystemTime(Date.now() + 2_000)
+    expect((await loadReferenceFoods(fastify)).foods).toHaveLength(1)
+  })
+
   it('fingerprint muda quando um valor muda', async () => {
     const a = fakeFastify([COLS, ['FROM foods', [ROW]]])
     const fa = (await loadReferenceFoods(a.fastify)).fingerprint

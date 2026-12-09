@@ -15,6 +15,7 @@ export type ReferenceFood = {
 type Loaded = { foods: ReferenceFood[]; fingerprint: string }
 
 const TTL_MS = 600_000
+const RETRY_AFTER_ERROR_MS = 30_000
 const EMPTY: Loaded = { foods: [], fingerprint: '' }
 
 // Guarda também o resultado "sem coluna" pelo TTL: aplicar a 037 depois é
@@ -93,7 +94,10 @@ export async function loadReferenceFoods(fastify: FastifyInstance): Promise<Load
       { err: err instanceof Error ? err.message : String(err) },
       'scanner: falha ao carregar a tabela de referência',
     )
-    return cache?.value ?? EMPTY
+    // Recua: guarda o valor anterior (ou vazio) e só tenta de novo em ~30 s.
+    const fallback = cache?.value ?? EMPTY
+    cache = { value: fallback, at: now - TTL_MS + RETRY_AFTER_ERROR_MS }
+    return fallback
   }
 }
 

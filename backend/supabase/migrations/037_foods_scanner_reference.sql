@@ -50,7 +50,7 @@ INSERT INTO public.foods (scanner_key, name, category, source, external_id, calo
   ('patinho_grelhado', 'Carne, bovina, patinho, sem gordura, grelhado', 'Carnes', 'TACO', '377', 219, 35.9, 0.0, 7.3, 0.0, 100, 'g', 'bife médio'), -- TACO 377 Carne, bovina, patinho, sem gordura, grelhado | fibra NA (não aplicável, TACO) = 0; IBGE 7100501 Patinho; 3 Grelhado(a)/brasa/churrasco; 5 Bife = 100 g (fonte 1 Bife bovino - unidade média)
   ('contra_file_grelhado', 'Carne, bovina, contra-filé, sem gordura, grelhado', 'Carnes', 'TACO', '346', 194, 35.9, 0.0, 4.5, 0.0, 100, 'g', 'bife médio'), -- TACO 346 Carne, bovina, contra-filé, sem gordura, grelhado | fibra NA (não aplicável, TACO) = 0; IBGE 7100201 Contrafilé; 3 Grelhado(a)/brasa/churrasco; 5 Bife = 100 g (fonte 1 Bife bovino - unidade média)
   ('alcatra_grelhada', 'Carne, bovina, miolo de alcatra, sem gordura, grelhado', 'Carnes', 'TACO', '370', 241, 31.9, 0.0, 11.6, 0.0, 100, 'g', 'bife médio'), -- TACO 370 Carne, bovina, miolo de alcatra, sem gordura, grelhado | fibra NA (não aplicável, TACO) = 0; IBGE 7100301 Alcatra; 3 Grelhado(a)/brasa/churrasco; 5 Bife = 100 g (fonte 1 Bife bovino - unidade média)
-  ('carne_moida_refogada', 'Carne moída cozida', 'Carnes', 'TACO', '326', 212, 26.7, 0.0, 10.9, 0.0, 60, 'g', 'colher de servir'), -- TACO 326 Carne, bovina, acém, moído, cozido | fibra NA (não aplicável, TACO) = 0; IBGE 7104301 Carne moída; 7 Refogado(a); 12 Colher de arroz/servir = 60 g (fonte 1 Carne bovina moída - colher de arroz cheia)
+  ('carne_moida_cozida', 'Carne moída cozida', 'Carnes', 'TACO', '326', 212, 26.7, 0.0, 10.9, 0.0, 60, 'g', 'colher de servir'), -- TACO 326 Carne, bovina, acém, moído, cozido | fibra NA (não aplicável, TACO) = 0; IBGE 7104301 Carne moída; 7 Refogado(a); 12 Colher de arroz/servir = 60 g (fonte 1 Carne bovina moída - colher de arroz cheia)
   ('linguica_grelhada', 'Lingüiça, porco, grelhada', 'Carnes', 'TACO', '423', 296, 23.2, 0.0, 21.9, 0.0, 60, 'g', 'gomo'), -- TACO 423 Lingüiça, porco, grelhada | fibra NA (não aplicável, TACO) = 0; IBGE 8102204 Linguiça (suína, bovina, mista, etc.); 3 Grelhado(a)/brasa/churrasco; 67 Gomo = 60 g (fonte 1 Linguiça - gomo)
   ('lombo_porco_assado', 'Porco, lombo, assado', 'Carnes', 'TACO', '432', 210, 35.7, 0.0, 6.4, 0.0, 95, 'g', 'pedaço'), -- TACO 432 Porco, lombo, assado | fibra NA (não aplicável, TACO) = 0; IBGE 7103701 Lombo suíno; 4 Assado(a); 81 Pedaço = 95 g (fonte 2 Porco lombo assado - 1/2 fatia)
   ('bisteca_porco_frita', 'Porco, bisteca, frita', 'Carnes', 'TACO', '428', 311, 33.7, 0.0, 18.5, 0.0, 70, 'g', 'pedaço pequeno'), -- TACO 428 Porco, bisteca, frita | fibra NA (não aplicável, TACO) = 0; IBGE 7103305 Bisteca suína; 5 Frito(a); 81 Pedaço = 70 g (fonte 8 Bisteca de porco assada - pedaço pequeno)
@@ -101,5 +101,4 @@ ON CONFLICT (name) DO UPDATE SET
   fiber_g        = EXCLUDED.fiber_g,
   serving_size_g = EXCLUDED.serving_size_g,
   serving_unit   = EXCLUDED.serving_unit,
-  serving_label  = EXCLUDED.serving_label,
-  is_active      = TRUE;
+  serving_label  = EXCLUDED.serving_label;
