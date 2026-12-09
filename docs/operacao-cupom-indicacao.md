@@ -50,8 +50,7 @@ Atenção: `/credits/wallet` e `/credits/ledger` são governadas pelas chaves de
 créditos (`creditsVisible`), não por `REFERRALS_ENABLED`. Ligar só
 `REFERRALS_ENABLED` concede créditos que o usuário talvez não consiga ver.
 
-As respostas 429 do limite de taxa não trazem o campo `error`; o app deve decidir
-pelo status HTTP.
+Limite de 10 tentativas por minuto em /check e /redeem: o excesso responde 429 com `error: 'TOO_MANY_REQUESTS'`.
 
 ## Rollback
 
