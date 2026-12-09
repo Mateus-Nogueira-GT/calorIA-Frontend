@@ -28,6 +28,8 @@ interface ScannerState {
   analysisErrorAction: 'retry' | 'retake' | null;
 
   analyze: (image: string, options?: { guest?: boolean }) => Promise<void>;
+  /** Análise recuperada (operação pendente): mesmo tratamento de uma análise nova. */
+  loadAnalysis: (items: ScanItem[]) => void;
   updateItem: (id: string, patch: Partial<ScanItem>) => void;
   /** 05/11: troca o item pela alternativa `index` (e guarda o atual para desfazer). */
   chooseAlternative: (id: string, index: number) => void;
@@ -138,6 +140,15 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
       });
     }
   },
+
+  loadAnalysis: (items) =>
+    set({
+      items: items.map(fromAnalysis),
+      invalidWeightIds: [],
+      isAnalyzing: false,
+      error: null,
+      analysisErrorAction: null,
+    }),
 
   updateItem: (id, patch) =>
     set((s) => {
