@@ -81,11 +81,13 @@ describe('PortionAdjuster', () => {
   it('pluraliza a primeira palavra do rótulo', () => {
     const cases: [string, string][] = [
       ['concha', '2 conchas'],
-      ['unidade média', '2 unidades média'],
+      ['unidade média', '2 unidades médias'],
       ['porção', '2 porções'],
       ['filé', '2 filés'],
       ['colher de sopa', '2 colheres de sopa'],
-      ['pedaço pequeno', '2 pedaços pequeno'],
+      ['fatia média', '2 fatias médias'],
+      ['pão', '2 pães'],
+      ['pedaço pequeno', '2 pedaços pequenos'],
     ];
     for (const [label, expected] of cases) {
       const { getByText, unmount } = render(

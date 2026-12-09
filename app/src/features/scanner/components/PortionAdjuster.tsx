@@ -29,8 +29,13 @@ function formatNumber(value: number): string {
   return String(roundScanAmount(value)).replace('.', ',');
 }
 
-/** Plural simples da primeira palavra: colher→colheres, porção→porções, filé→filés. */
+const AO_PLURALS: Record<string, string> = { pão: 'pães', mão: 'mãos' };
+const PREPOSITIONS = new Set(['de', 'do', 'da', 'dos', 'das']);
+
+/** Plural simples: colher→colheres, porção→porções, pão→pães, filé→filés. */
 function pluralizeWord(word: string): string {
+  const lower = word.toLowerCase();
+  if (AO_PLURALS[lower]) return AO_PLURALS[lower];
   if (word.endsWith('ão')) return `${word.slice(0, -2)}ões`;
   if (word.endsWith('r') || word.endsWith('z')) return `${word}es`;
   if (word.endsWith('l')) return `${word.slice(0, -1)}is`;
@@ -38,9 +43,16 @@ function pluralizeWord(word: string): string {
   return `${word}s`;
 }
 
+/** Pluraliza as palavras antes da preposição: "unidade média" → "unidades médias". */
 function pluralizeLabel(label: string): string {
-  const [first = '', ...rest] = label.trim().split(/\s+/);
-  return [pluralizeWord(first), ...rest].join(' ');
+  const words = label.trim().split(/\s+/);
+  let inComplement = false;
+  return words
+    .map((word) => {
+      if (PREPOSITIONS.has(word.toLowerCase())) inComplement = true;
+      return inComplement ? word : pluralizeWord(word);
+    })
+    .join(' ');
 }
 
 /** Quantidade em meias medidas: 0.5 → "½", 2.5 → "2½". */
