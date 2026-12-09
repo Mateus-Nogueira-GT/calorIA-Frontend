@@ -17,7 +17,8 @@ export async function notifyReferrer(
   try {
     await createNotification(f, {
       userId: p.referrerId,
-      actorId: p.referredId,
+      // Sem ator: a lista de notificações não pode expor nome completo nem id de quem entrou.
+      actorId: null,
       type: 'referral_reward',
       message,
     })

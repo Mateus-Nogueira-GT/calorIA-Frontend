@@ -85,7 +85,8 @@ export async function createNotification(
   fastify: FastifyInstance,
   params: {
     userId: string
-    actorId: string
+    /** null = notificação do sistema (sem expor ninguém). */
+    actorId: string | null
     type: NotificationType
     message: string
     targetId?: string | null

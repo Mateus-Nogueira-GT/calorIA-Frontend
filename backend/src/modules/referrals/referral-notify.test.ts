@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fakeFastify } from '../../shared/testing/fake-fastify.js'
+import { listForUser } from '../notifications/notifications.service.js'
 import type { ExpoMessage, PushClient } from '../push/push.client.js'
 import { notifyReferrer } from './referral-notify.js'
 
@@ -31,11 +32,13 @@ describe('notifyReferrer', () => {
     const insert = fake.calls.find((c) => c.sql.includes('INSERT INTO notifications'))
     expect(insert?.params).toEqual([
       REFERRER,
-      REFERRED,
+      null,
       'referral_reward',
       'Maria entrou pelo seu cupom: +15 créditos',
       null,
     ])
+    expect(JSON.stringify(insert?.params)).not.toContain(REFERRED)
+    expect(JSON.stringify(insert?.params)).not.toContain('Silva')
     const select = fake.calls.find((c) => c.sql.includes('FROM push_devices'))
     expect(select?.sql).toContain('disabled_at IS NULL')
     expect(select?.params).toEqual([REFERRER])
@@ -74,5 +77,37 @@ describe('notifyReferrer', () => {
     const send = vi.fn(async () => [{ status: 'ok' as const, id: 'x' }])
     await expect(notifyReferrer(fake.fastify, params, client(send))).resolves.toBeUndefined()
     expect(send).toHaveBeenCalledOnce()
+  })
+
+  it('a lista de notificações de quem indicou não traz nome nem id de quem entrou', async () => {
+    const fake = fakeFastify([['FROM push_devices', []]])
+    await notifyReferrer(fake.fastify, params, client(vi.fn()))
+    const insert = fake.calls.find((c) => c.sql.includes('INSERT INTO notifications'))
+    expect(insert?.params[1]).toBeNull()
+    const list = fakeFastify([
+      [
+        'FROM notifications n',
+        [
+          {
+            id: '44444444-4444-4444-8444-444444444444',
+            type: 'referral_reward',
+            message: String(insert?.params[3]),
+            target_id: null,
+            read_at: null,
+            created_at: '2026-12-09',
+            actor_id: null,
+            actor_full_name: null,
+            actor_username: null,
+          },
+        ],
+      ],
+      ['COUNT(*)', [{ count: 1 }]],
+    ])
+    const { items } = await listForUser(list.fastify, REFERRER)
+    const json = JSON.stringify(items)
+    expect(json).not.toContain(REFERRED)
+    expect(json).not.toContain('Silva')
+    expect(items[0].actor).toEqual({ id: 'system', name: 'CalorIA' })
+    expect(items[0].message).toBe('Maria entrou pelo seu cupom: +15 créditos')
   })
 })
