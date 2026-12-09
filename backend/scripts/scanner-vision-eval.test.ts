@@ -48,7 +48,9 @@ const completion = (items: unknown[], isFood = true) => ({
   model: 'provider-model',
   provider: 'test',
   usage: { total_tokens: 120, cost: 0.001 },
-  choices: [{ finish_reason: 'stop', message: { parsed: { items, is_food: isFood } } }],
+  choices: [
+    { finish_reason: 'stop', message: { content: JSON.stringify({ items, is_food: isFood }) } },
+  ],
 })
 
 describe('avaliação do scanner', () => {

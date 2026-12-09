@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../../shared/env.js'
 import { AppError } from '../../shared/errors.js'
-import { fakeFastify, textCompletion, toolCompletion } from '../../shared/testing/fake-fastify.js'
+import {
+  fakeFastify,
+  parsedAsContent,
+  textCompletion,
+  toolCompletion,
+} from '../../shared/testing/fake-fastify.js'
 import { runCreditOperation } from '../credits/credits.service.js'
 import { createDietJob, processJobStep } from '../diets/jobs.service.js'
 import { analyzePhoto } from '../scanner/scanner.service.js'
@@ -137,7 +142,7 @@ describe('AI wallet integration boundary', () => {
 
   it('scanner reserves fifteen units before inference and returns receipt', async () => {
     const fake = fakeFastify([], {
-      parse: async () => ({
+      chatCreate: parsedAsContent(async () => ({
         choices: [
           {
             message: {
@@ -159,7 +164,7 @@ describe('AI wallet integration boundary', () => {
             },
           },
         ],
-      }),
+      })),
     })
     vi.mocked(runCreditOperation).mockImplementation(async (_fastify, input, infer) => {
       expect(input).toMatchObject({ type: 'photo', costUnits: 15, key: KEY })

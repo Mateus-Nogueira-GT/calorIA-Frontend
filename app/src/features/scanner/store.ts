@@ -72,13 +72,32 @@ function fromAnalysis(item: ScanItem): ScanItem {
     valuesFrom: item.name.trim(),
     fromScan: true,
     aiEstimate: originalEstimate(item),
+    ...(item.nutritionSource && {
+      tableOrigin: {
+        name: item.name.trim(),
+        nutritionSource: item.nutritionSource,
+        ...(item.householdMeasure && { householdMeasure: item.householdMeasure }),
+      },
+    }),
   };
 }
 
-/** Origem tabela e medida caseira pertencem ao alimento reconhecido: ao trocar de alimento somem. */
-function withoutTableFields(item: ScanItem): ScanItem {
+/**
+ * Origem tabela e medida caseira pertencem ao alimento reconhecido: valem enquanto o
+ * item tem o nome dele e os valores são dele (`valuesFrom`). Ao trocar de alimento somem;
+ * ao voltar (desfazer a digitação ou escolher o original de novo) são restauradas.
+ */
+function syncTableFields(item: ScanItem): ScanItem {
+  const origin = item.tableOrigin;
   const next = { ...item };
   delete next.householdMeasure;
+  if (origin && item.name.trim() === origin.name && item.valuesFrom === origin.name) {
+    return {
+      ...next,
+      nutritionSource: origin.nutritionSource,
+      ...(origin.householdMeasure && { householdMeasure: origin.householdMeasure }),
+    };
+  }
   return next.nutritionSource ? { ...next, nutritionSource: 'ai' } : next;
 }
 
@@ -180,8 +199,7 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
               ? { valuesFrom: (patch.name ?? item.name).trim(), reviewed: true }
               : {}),
           };
-          const renamed = patch.name !== undefined && patch.name.trim() !== item.valuesFrom;
-          return renamed ? withoutTableFields(updated) : updated;
+          return patch.name !== undefined ? syncTableFields(updated) : updated;
         }),
       };
     }),
@@ -206,7 +224,7 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
           fat: unscale(item.fat) ?? 0,
           fiber: unscale(item.fiber),
         };
-        return withoutTableFields({
+        return syncTableFields({
           ...item,
           name: alt.name,
           calories: alt.calories * ratio,

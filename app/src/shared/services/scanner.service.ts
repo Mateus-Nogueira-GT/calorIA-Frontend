@@ -33,6 +33,12 @@ export interface ScanItem {
   nutritionSource?: 'table' | 'ai';
   /** Medida caseira do alimento da tabela (ex.: colher de servir, 45 g). */
   householdMeasure?: { label: string; grams: number };
+  /** Só no app: alimento reconhecido pela análise e seus campos da tabela, para restaurá-los ao voltar a ele. */
+  tableOrigin?: {
+    name: string;
+    nutritionSource: 'table' | 'ai';
+    householdMeasure?: { label: string; grams: number };
+  };
 }
 
 export interface ScanAlternative {

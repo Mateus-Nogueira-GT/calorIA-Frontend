@@ -9,7 +9,7 @@ import {
 import { beforeEach, describe, expect, it } from 'vitest'
 import { env } from '../../shared/env.js'
 import { AppError } from '../../shared/errors.js'
-import { type DbRoute, fakeFastify } from '../../shared/testing/fake-fastify.js'
+import { type DbRoute, fakeFastify, parsedAsContent } from '../../shared/testing/fake-fastify.js'
 import { __resetReferenceFoodsCache } from './scanner.reference.js'
 import scannerRoutes, { GUEST_SCANS_PER_HOUR } from './scanner.routes.js'
 import { scanResponseSchema } from './scanner.schemas.js'
@@ -37,7 +37,7 @@ const analysis = {
 /** App mínimo: JWT simétrico, rate limit, db/openai falsos e o error handler do server.ts. */
 async function buildTestApp(routes: DbRoute[] = [], parsed: unknown = analysis) {
   const fake = fakeFastify(routes, {
-    parse: async () => ({ choices: [{ message: { parsed } }], usage: null }),
+    chatCreate: parsedAsContent(async () => ({ choices: [{ message: { parsed } }], usage: null })),
   })
   const app = Fastify().withTypeProvider<ZodTypeProvider>()
   app.setValidatorCompiler(validatorCompiler)

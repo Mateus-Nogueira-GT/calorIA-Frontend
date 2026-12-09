@@ -35,7 +35,7 @@ async function main() {
   })
   const results = await evaluatePhotos(
     photos,
-    (params) => client.beta.chat.completions.parse(params),
+    (params) => client.chat.completions.create(params),
     variants,
     referenceRows,
   )
