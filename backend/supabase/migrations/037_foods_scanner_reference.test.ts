@@ -119,4 +119,16 @@ describe('037_foods_scanner_reference', () => {
       }
     }
   })
+
+  it('frutas com parte não comestível não usam unidade inteira', () => {
+    // TACO é por 100 g de parte comestível; unidade inteira inclui casca, caroço ou semente.
+    const keys = ['banana_prata', 'laranja', 'mamao_papaia', 'abacate', 'melancia', 'manga']
+    for (const key of keys) {
+      const r = rows.find((row) => row.scanner_key === key)
+      expect(r, key).toBeDefined()
+      if (r!.serving_label !== null) {
+        expect(r!.serving_label, key).not.toMatch(/unidade|banda|metade/)
+      }
+    }
+  })
 })
