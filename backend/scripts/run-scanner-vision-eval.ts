@@ -3,6 +3,7 @@ import { env } from '../src/shared/env.js'
 import {
   evaluatePhotos,
   loadPhotos,
+  parseGroup,
   parseVariants,
   summarizeResults,
 } from './scanner-vision-eval.js'
@@ -20,7 +21,8 @@ async function main() {
   }
 
   const variants = parseVariants(process.env.SCANNER_EVAL_VARIANTS || undefined)
-  const photos = await loadPhotos(manifestFile, Number(maxCalls), variants.length)
+  const group = parseGroup(process.env.SCANNER_EVAL_GROUP)
+  const photos = await loadPhotos(manifestFile, Number(maxCalls), variants.length, group)
   const client = new OpenAI({
     apiKey: env.OPENAI_API_KEY,
     baseURL: env.OPENAI_BASE_URL,

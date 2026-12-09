@@ -11,6 +11,8 @@ import {
   evaluatePhotos,
   loadPhotos,
   manifestSchema,
+  parseGroup,
+  parseVariants,
   score,
   summarizeResults,
 } from './scanner-vision-eval.js'
@@ -202,6 +204,34 @@ describe('avaliação do scanner', () => {
     }
   })
 
+  it('loadPhotos filtra por grupo ANTES do limite de chamadas', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'scanner-eval-'))
+    try {
+      const manifest = join(dir, 'manifest.json')
+      const { image: _, ...entry } = photo
+      const dev = { ...entry, id: 'dev', file: 'dev.jpg', group: 'development' }
+      await writeFile(manifest, JSON.stringify([entry, dev, { ...dev, id: 'dev2' }]))
+      await writeFile(join(dir, 'fixture.jpg'), 'a')
+      await writeFile(join(dir, 'dev.jpg'), 'a')
+      // 3 casos x 1 variante > 1, mas só 1 holdout cabe no limite.
+      await expect(loadPhotos(manifest, 1, 1)).rejects.toThrow('limite explícito')
+      const holdout = await loadPhotos(manifest, 1, 1, 'holdout')
+      expect(holdout.map(({ id }) => id)).toEqual(['pf'])
+      const development = await loadPhotos(manifest, 2, 1, 'development')
+      expect(development.map(({ id }) => id)).toEqual(['dev', 'dev2'])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('parseGroup: ausente = todos; desconhecido lança', () => {
+    expect(parseGroup(undefined)).toBeUndefined()
+    expect(parseGroup('')).toBeUndefined()
+    expect(parseGroup('development')).toBe('development')
+    expect(parseGroup('holdout')).toBe('holdout')
+    expect(() => parseGroup('dev')).toThrow()
+  })
+
   it('score calcula erro percentual de peso e kcal', () => {
     const predicted = {
       ...food,
@@ -236,6 +266,15 @@ describe('avaliação do scanner', () => {
       manifestSchema.safeParse([{ ...base, expected: [{ names: ['Arroz'], calories: 0 }] }])
         .success,
     ).toBe(false)
+  })
+
+  it('relatório: predicted inclui calories', async () => {
+    const [result] = await evaluatePhotos([photo], async () => completion([food]), [
+      detailVariant('high'),
+    ])
+    expect(result.attempts.high.predicted).toEqual([
+      { name: food.name.trim(), weightGrams: 80, calories: 90 },
+    ])
   })
 
   it('evaluatePhotos com uma variante faz 1 chamada por foto', async () => {
@@ -278,5 +317,23 @@ describe('avaliação do scanner', () => {
     await expect(
       evaluatePhotos([photo], async () => completion([food]), [mk('a'), mk('a')]),
     ).rejects.toThrow()
+  })
+})
+
+describe('parseVariants', () => {
+  it('padrão low,high para ausente ou vazio', () => {
+    expect(parseVariants().map(({ name }) => name)).toEqual(['low', 'high'])
+    expect(parseVariants(undefined).map(({ name }) => name)).toEqual(['low', 'high'])
+    expect(parseVariants('').map(({ name }) => name)).toEqual(['low', 'high'])
+  })
+  it('apara espaços', () => {
+    expect(parseVariants(' high , low ').map(({ name }) => name)).toEqual(['high', 'low'])
+  })
+  it('vírgula final (nome vazio) lança', () => {
+    expect(() => parseVariants('high,')).toThrow()
+  })
+  it('duplicadas e desconhecidas lançam', () => {
+    expect(() => parseVariants('low,low')).toThrow()
+    expect(() => parseVariants('medium')).toThrow()
   })
 })

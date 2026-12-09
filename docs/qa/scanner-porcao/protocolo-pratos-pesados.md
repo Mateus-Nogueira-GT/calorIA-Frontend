@@ -57,10 +57,15 @@ Cada linha tem exatamente os campos abaixo. Campos extras são rejeitados.
 No diretório `backend/`, com OpenRouter configurado no ambiente:
 
 ```bash
-AI_MODEL_SMOKE=1 SCANNER_EVAL_VARIANTS=high npx tsx scripts/run-scanner-vision-eval.ts <manifesto> <máx>
+# Iteração: só o grupo development (o holdout não é lido nem conta no limite)
+AI_MODEL_SMOKE=1 SCANNER_EVAL_GROUP=development SCANNER_EVAL_VARIANTS=high npx tsx scripts/run-scanner-vision-eval.ts <manifesto> <máx>
+
+# Ao fim, uma única vez: o holdout
+AI_MODEL_SMOKE=1 SCANNER_EVAL_GROUP=holdout SCANNER_EVAL_VARIANTS=high npx tsx scripts/run-scanner-vision-eval.ts <manifesto> <máx>
 ```
 
 - `<máx>` é o limite explícito de chamadas. Chamadas = fotos × variantes. Com 40 fotos e `high`: 40. Com `low,high` (padrão): 80.
 - `SCANNER_EVAL_VARIANTS` aceita `low`, `high` ou `low,high`.
 - A saída traz `summary` por variante e por grupo (`development`/`holdout`), com `weightMeanAbsolutePercentError` e `caloriesMeanAbsolutePercentError`.
-- Itere só no `development`. Rode o `holdout` uma vez, ao fim.
+- `SCANNER_EVAL_GROUP` aceita `development` ou `holdout`; ausente = todos os casos. Valor desconhecido aborta antes de qualquer chamada. O filtro vale antes do limite `<máx>`.
+- Itere só com `SCANNER_EVAL_GROUP=development`. Rode o `holdout` uma vez, ao fim.

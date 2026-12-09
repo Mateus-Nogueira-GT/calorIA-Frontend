@@ -86,8 +86,8 @@ export function detailVariant(detail: Detail): Variant {
 
 const variantNames = ['low', 'high']
 
-export function parseVariants(csv = 'low,high'): Variant[] {
-  const names = csv.split(',').map((name) => name.trim())
+export function parseVariants(csv?: string): Variant[] {
+  const names = (csv?.trim() ? csv : 'low,high').split(',').map((name) => name.trim())
   if (new Set(names).size !== names.length || names.some((name) => !variantNames.includes(name)))
     throw new Error('Variantes inválidas ou duplicadas')
   return names.map((name) => detailVariant(name as Detail))
@@ -249,7 +249,7 @@ function reportAttempt(expected: Labels['expected'], attempt: Attempt, calls = 1
   return {
     ...metadata,
     calls,
-    predicted: items.map(({ name, weightGrams }) => ({ name, weightGrams })),
+    predicted: items.map(({ name, weightGrams, calories }) => ({ name, weightGrams, calories })),
     score: score(expected, attempt),
   }
 }
@@ -261,8 +261,24 @@ const mimeTypes: Record<string, string> = {
   '.webp': 'image/webp',
 }
 
-export async function loadPhotos(manifestFile: string, maxCalls: number, variantCount = 2) {
-  const cases = manifestSchema.parse(JSON.parse(await readFile(manifestFile, 'utf8')))
+type Group = Labels['group']
+
+/** SCANNER_EVAL_GROUP: ausente/vazio = todos os grupos; valor desconhecido lança. */
+export function parseGroup(value?: string): Group | undefined {
+  if (!value) return undefined
+  if (value === 'development' || value === 'holdout') return value
+  throw new Error('Grupo de avaliação inválido')
+}
+
+export async function loadPhotos(
+  manifestFile: string,
+  maxCalls: number,
+  variantCount: number,
+  group?: Group,
+) {
+  const all = manifestSchema.parse(JSON.parse(await readFile(manifestFile, 'utf8')))
+  // O filtro vem antes do limite: iterar em development não gasta o holdout.
+  const cases = group ? all.filter((row) => row.group === group) : all
   if (!Number.isSafeInteger(maxCalls) || cases.length * variantCount > maxCalls) {
     throw new Error('O manifesto excede o limite explícito de chamadas')
   }
