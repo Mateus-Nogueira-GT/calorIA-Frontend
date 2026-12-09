@@ -33,8 +33,11 @@ describe('referral-policy', () => {
   it('generateReferralCode rejeita bytes >= 224', () => {
     const seq = [255, 224, 0, 1, 31, 32, 63]
     let i = 0
-    const random = (n: number) => Buffer.from(Array.from({ length: n }, () => seq[i++ % seq.length]))
-    expect(generateReferralCode(random)).toBe('2' + '3' + REFERRAL_CODE_ALPHABET[31] + '2' + REFERRAL_CODE_ALPHABET[31] + REFERRAL_CODE_ALPHABET[0])
+    const random = (n: number) =>
+      Buffer.from(Array.from({ length: n }, () => seq[i++ % seq.length]))
+    expect(generateReferralCode(random)).toBe(
+      `23${REFERRAL_CODE_ALPHABET[31]}2${REFERRAL_CODE_ALPHABET[31]}${REFERRAL_CODE_ALPHABET[0]}`,
+    )
   })
 
   it('referralMonthKey usa São Paulo', () => {

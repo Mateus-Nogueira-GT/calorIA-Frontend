@@ -152,7 +152,25 @@ if (url && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
     return String(inv.id)
   }
 
+  /** Cupom de indicação usado por `user`: claim com referral_id, sem convite. */
+  async function referralClaim(user: string, referrer: string, claimedDaysAgo: number) {
+    const [ref] = await db.unsafe(
+      `INSERT INTO referrals(referrer_id,referred_id,code,month_key,referrer_rewarded) VALUES ($1,$2,'ABC234','2026-12',true) RETURNING id`,
+      [referrer, user],
+    )
+    await db.unsafe(
+      'INSERT INTO credit_welcome_claims(user_id,referral_id,created_at) VALUES ($1,$2,now()-make_interval(days => $3))',
+      [user, ref.id, claimedDaysAgo],
+    )
+  }
+
   describe('GET /admin/overview', () => {
+    it('resgate por cupom de indicação não entra nas métricas de convite', async () => {
+      await referralClaim(C, B, 1)
+      const o = (await get('/overview?days=30')).json()
+      expect(o.invites.redeemed).toEqual({ value: 0, previous: 0 })
+    })
+
     it('blocos do período e do período anterior batem com os dados', async () => {
       await usedInvite(C, 5, 3)
       await db`INSERT INTO credit_invites(token_hash,creator_id,idempotency_key,status,expires_at,created_at) VALUES
@@ -229,6 +247,12 @@ if (url && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
       expect(literal.items.map((u: { id: string }) => u.id)).toEqual([C])
       const wildcard = (await get(`/users?q=${encodeURIComponent('%a')}`)).json()
       expect(wildcard.items).toEqual([])
+    })
+
+    it('quem entrou por cupom de indicação não conta como convidado', async () => {
+      await referralClaim(C, B, 3)
+      const { items } = (await get('/users?sort=recent')).json()
+      expect(items.find((u: { id: string }) => u.id === C).joined_by_invite).toBe(false)
     })
 
     it('linha com métricas de conta e sem dados de saúde', async () => {

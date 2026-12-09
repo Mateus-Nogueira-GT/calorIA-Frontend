@@ -1,7 +1,10 @@
 import { randomBytes } from 'node:crypto'
 import { env } from '../../shared/env.js'
+import { CREDIT_POLICY } from '../credits/credit-policy.js'
 
 export const REFERRAL_UNITS = 75
+// Fonte única do "15 créditos por indicação" (5 unidades = 1 crédito, CREDIT_POLICY.units_per_credit).
+export const REFERRAL_REWARD_CREDITS = REFERRAL_UNITS / CREDIT_POLICY.units_per_credit
 export const REFERRAL_MONTHLY_CAP = 20
 export const REFERRAL_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
 const REFERRAL_CODE_LENGTH = 6

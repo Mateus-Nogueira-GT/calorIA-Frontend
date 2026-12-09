@@ -3,7 +3,7 @@
 Spec: `docs/superpowers/specs/2026-12-09-cupom-indicacao.md`.
 
 Cada usuário tem um código de 6 caracteres. Quem se cadastra com o código de outro
-(`POST /referrals/redeem`) recebe o bônus de boas-vindas em créditos e quem indicou
+(`POST /referrals/redeem`) recebe um `referral_bonus` de 15 créditos, separado e somado ao bônus de boas-vindas automático, e quem indicou
 ganha 15 créditos, até o teto de 20 indicações recompensadas por mês (mês em horário
 de São Paulo). Um bônus de boas-vindas por conta: ou convite de admin, ou cupom.
 
@@ -22,7 +22,7 @@ O backend sai **desligado** (`REFERRALS_ENABLED=false`).
 | `POST /admin/referrals/:userId/enable` | admin | reativa o código |
 
 Com a chave desligada, `/me`, `/check`, `/redeem` e as rotas de admin respondem 404
-("indisponível"); só `/config` segue respondendo (com `enabled:false`).
+(`NOT_FOUND`, "Recurso não encontrado"); só `/config` segue respondendo (com `enabled:false`).
 
 ## Ordem para ligar
 
@@ -30,12 +30,28 @@ Com a chave desligada, `/me`, `/check`, `/redeem` e as rotas de admin respondem 
    Supabase. Precisa ser aplicada **depois** de `20261016012212`, `20261021204335`,
    `20261023120000`, `026` e `027` (todas já em produção). Pode rodar de novo sem
    problema (`IF NOT EXISTS`).
+
+   Antes de aplicar, em horário de pouco movimento:
+
+   - Comece a execução no SQL Editor com `SET lock_timeout = '5s';`.
+   - Rode antes as duas consultas de pré-checagem:
+     `SELECT DISTINCT kind FROM credit_ledger;` e
+     `SELECT DISTINCT type FROM notifications;`. Todo valor retornado precisa estar
+     nas listas permitidas da migration (`credit_ledger_kind_check` e
+     `notifications.type`); se aparecer algum fora delas, **pare** e não aplique.
 2. **Conferir `CREDITS_ENFORCEMENT_ENABLED` em produção.** Desligada, crédito não
    afeta o usuário e o cupom não tem efeito prático.
 3. **Vercel, produção:** `REFERRALS_ENABLED=true` (opcional: `REFERRAL_PUBLIC_URL`,
    padrão `https://app.caloriaoficial.com.br/convite`) e refazer o deploy. Ambas já
    constam em `backend/.env.example`.
 4. **Teste de fumaça:** `GET /api/referrals/config` deve retornar `enabled:true`.
+
+Atenção: `/credits/wallet` e `/credits/ledger` são governadas pelas chaves de
+créditos (`creditsVisible`), não por `REFERRALS_ENABLED`. Ligar só
+`REFERRALS_ENABLED` concede créditos que o usuário talvez não consiga ver.
+
+As respostas 429 do limite de taxa não trazem o campo `error`; o app deve decidir
+pelo status HTTP.
 
 ## Rollback
 
@@ -87,9 +103,11 @@ vem com o plano 2 e ainda não existe.
   dá para criar contas e farmar até 20 x 15 créditos por mês. Mitigação: acompanhar
   as consultas acima e desativar o cupom do usuário.
 - **Troca mútua:** dois usuários podem usar o código um do outro. Cada conta ganha
-  +150 unidades pelo cupom (75 de `referral_bonus` + 75 de `referral_reward` = 30
-  créditos), além das 75 do bônus de boas-vindas automático: 225 unidades de saldo
-  no total. É permitido, por decisão de produto.
+  +75 unidades de `referral_bonus` (15 créditos) por usar o código, além das 75 do
+  bônus de boas-vindas automático. O `referral_reward` de +75 de quem indicou só
+  acontece enquanto ele está abaixo do teto mensal (`referrer_rewarded`); dentro do
+  teto, cada conta chega a 75 + 75 + 75 = 225 unidades. Passado o teto, quem indicou
+  não ganha o +75. É permitido, por decisão de produto.
 - **Exclusão de conta:** se uma conta for excluída no exato momento de um resgate,
   o resgate pode falhar com erro temporário (503) - basta tentar de novo.
 

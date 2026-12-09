@@ -159,6 +159,7 @@ describe('referrals routes', () => {
     const body = res.json()
     expect(body).toMatchObject({
       code: 'ABC234',
+      disabled: false,
       url: `${env.REFERRAL_PUBLIC_URL}?c=ABC234`,
       monthlyCap: 20,
       rewardedThisMonth: 3,
@@ -188,7 +189,8 @@ describe('referrals routes', () => {
     })
     expect(res.statusCode).toBe(200)
     expect(res.json().granted).toBe(true)
-    await vi.waitFor(() => expect(notifyReferrer).toHaveBeenCalledTimes(1))
+    // aguardado: já chamado quando a resposta chega
+    expect(notifyReferrer).toHaveBeenCalledTimes(1)
     expect(notifyReferrer.mock.calls[0][1]).toEqual({
       referrerId: REFERRER,
       referredId: USER,
@@ -210,7 +212,6 @@ describe('referrals routes', () => {
       payload: { code: 'ABC234' },
     })
     expect(res.statusCode).toBe(200)
-    await new Promise((r) => setTimeout(r, 20))
     expect(notifyReferrer).not.toHaveBeenCalled()
     await app.close()
   })
@@ -225,9 +226,7 @@ describe('referrals routes', () => {
       payload: { code: 'ABC234' },
     })
     expect(res.statusCode).toBe(200)
-    await vi.waitFor(() =>
-      expect(logs.some((l) => l.includes('Referral notify failed'))).toBe(true),
-    )
+    expect(logs.some((l) => l.includes('Referral notify failed'))).toBe(true)
     await app.close()
   })
 })

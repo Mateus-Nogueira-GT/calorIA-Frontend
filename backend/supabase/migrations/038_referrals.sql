@@ -18,9 +18,10 @@ CREATE TABLE IF NOT EXISTS public.referrals (
   referrer_rewarded boolean NOT NULL,
   created_at      timestamptz NOT NULL DEFAULT now()
 );
--- Contagem do teto mensal de quem indica.
-CREATE INDEX IF NOT EXISTS referrals_referrer_month_idx
-  ON public.referrals(referrer_id, month_key) WHERE referrer_rewarded;
+-- Teto mensal e lista de quem indica (índice simples, cobre as duas consultas).
+DROP INDEX IF EXISTS public.referrals_referrer_month_idx;
+CREATE INDEX IF NOT EXISTS referrals_referrer_month_all_idx
+  ON public.referrals(referrer_id, month_key);
 
 -- Um bônus de boas-vindas por conta: ou convite de admin, ou cupom.
 ALTER TABLE public.credit_welcome_claims

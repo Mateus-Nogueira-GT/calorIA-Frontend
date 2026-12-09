@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { AppError } from '../../shared/errors.js'
-import { REFERRAL_UNITS } from '../referrals/referral-policy.js'
+import { REFERRAL_REWARD_CREDITS } from '../referrals/referral-policy.js'
 
 /**
  * Cupom de indicação no painel (spec 09/12, Q18): indicações por usuário e
@@ -9,9 +9,6 @@ import { REFERRAL_UNITS } from '../referrals/referral-policy.js'
  */
 export const REFERRALS_DEFAULT_LIMIT = 100
 export const REFERRALS_MAX_LIMIT = 200
-
-/** Créditos de cada indicação premiada (75 unidades = 15 créditos). */
-const CREDITS_PER_REWARD = REFERRAL_UNITS / 5
 
 export async function listReferrals(f: FastifyInstance, limit = REFERRALS_DEFAULT_LIMIT) {
   const rows = await f.db<
@@ -45,7 +42,7 @@ export async function listReferrals(f: FastifyInstance, limit = REFERRALS_DEFAUL
       joined: r.joined,
       rewarded: r.rewarded,
       capped: r.joined - r.rewarded,
-      earnedCredits: r.rewarded * CREDITS_PER_REWARD,
+      earnedCredits: r.rewarded * REFERRAL_REWARD_CREDITS,
     })),
   }
 }

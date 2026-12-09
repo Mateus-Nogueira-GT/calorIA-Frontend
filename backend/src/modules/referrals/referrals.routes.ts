@@ -2,9 +2,11 @@ import type { FastifyInstance } from 'fastify'
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { env } from '../../shared/env.js'
 import type { JwtPayload } from '../../shared/types.js'
+import { createExpoPushClient } from '../push/push.client.js'
 import { notifyReferrer } from './referral-notify.js'
 import {
   REFERRAL_MONTHLY_CAP,
+  REFERRAL_REWARD_CREDITS,
   referralLink,
   referralMonthKey,
   referralShareText,
@@ -18,7 +20,6 @@ import {
   redeemReferral,
 } from './referrals.service.js'
 
-const REFERRAL_REWARD_CREDITS = 15
 const LIST_LIMIT = 50
 const auth = async (req: { jwtVerify: () => Promise<unknown> }) => {
   await req.jwtVerify()
@@ -30,11 +31,11 @@ async function notifyAfterRedeem(f: FastifyInstance, referredId: string) {
     { referrer_id: string | null; full_name: string | null }[]
   >`SELECT r.referrer_id, p.full_name FROM referrals r LEFT JOIN profiles p ON p.id=r.referred_id WHERE r.referred_id=${referredId}`
   if (!row?.referrer_id) return
-  await notifyReferrer(f, {
-    referrerId: row.referrer_id,
-    referredId,
-    referredName: row.full_name,
-  })
+  await notifyReferrer(
+    f,
+    { referrerId: row.referrer_id, referredId, referredName: row.full_name },
+    createExpoPushClient({ accessToken: env.EXPO_ACCESS_TOKEN, timeoutMs: 3000 }),
+  )
 }
 
 const routes: FastifyPluginAsyncZod = async (f) => {
@@ -48,7 +49,7 @@ const routes: FastifyPluginAsyncZod = async (f) => {
   f.get('/me', { preHandler: auth }, async (req) => {
     assertReferralsEnabled()
     const userId = (req.user as JwtPayload).sub
-    const { code } = await getOrCreateReferralCode(f, userId)
+    const { code, disabled } = await getOrCreateReferralCode(f, userId)
     const monthKey = referralMonthKey(new Date())
     const [[month], [totals], list] = await Promise.all([
       f.db<
@@ -63,6 +64,7 @@ const routes: FastifyPluginAsyncZod = async (f) => {
     ])
     return {
       code,
+      disabled,
       url: referralLink(code),
       shareText: referralShareText(code),
       monthlyCap: REFERRAL_MONTHLY_CAP,
@@ -91,8 +93,9 @@ const routes: FastifyPluginAsyncZod = async (f) => {
       assertReferralsEnabled()
       const userId = (req.user as JwtPayload).sub
       const result = await redeemReferral(f, userId, req.body.code)
+      // Aguardado (sem waitUntil na Vercel): a transação já commitou e o aviso nunca lança.
       if (result.granted && result.referrer_rewarded)
-        void notifyAfterRedeem(f, userId).catch((err) =>
+        await notifyAfterRedeem(f, userId).catch((err) =>
           f.log.error({ err }, 'Referral notify failed'),
         )
       return result

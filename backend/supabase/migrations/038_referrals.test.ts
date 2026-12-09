@@ -11,11 +11,11 @@ describe('038_referrals.sql', () => {
     expect(flat).toContain("CHECK (code ~ '^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$')")
   })
 
-  it('cria referrals com month_key validado e índice parcial do teto', () => {
+  it('cria referrals com month_key validado e índice simples do teto', () => {
     expect(flat).toContain('CREATE TABLE IF NOT EXISTS public.referrals')
     expect(flat).toContain("month_key text NOT NULL CHECK (month_key ~ '^\\d{4}-\\d{2}$')")
     expect(flat).toContain('referrer_rewarded boolean NOT NULL')
-    expect(flat).toContain('ON public.referrals(referrer_id, month_key) WHERE referrer_rewarded')
+    expect(flat).toContain('ON public.referrals(referrer_id, month_key)')
   })
 
   it('recria credit_ledger_kind_check com os 7 kinds atuais mais os de indicação', () => {
