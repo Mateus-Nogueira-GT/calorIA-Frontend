@@ -171,7 +171,9 @@ it('calorias impossíveis mostram o erro no item, em leitura e em edição', () 
   );
   expect(queryByText(/999/)).toBeNull();
   expect(
-    getByText('Valores acima do possível para um alimento: até 5.000 kcal e 500 g de proteína, carboidratos ou gordura.'),
+    getByText(
+      'Valores acima do possível para um alimento: até 5.000 kcal e 500 g de proteína, carboidratos ou gordura.',
+    ),
   ).toBeTruthy();
 });
 
@@ -241,5 +243,60 @@ describe('ScanItemRow — alimento duvidoso (05/11, S2)', () => {
     );
     fireEvent.press(s.getByText('Editar'));
     expect(s.getByTestId('scan-item-calories').props.value).toBe('376');
+  });
+});
+
+describe('ScanItemRow — ajuste de porção', () => {
+  const withWeight = { ...item, weightGrams: 200, baseWeightGrams: 200 };
+
+  it('toque no ajuste chama onChange com { weightGrams } só', () => {
+    const onChange = jest.fn();
+    const { getByText } = render(
+      <ScanItemRow item={withWeight} onChange={onChange} onRemove={() => {}} />,
+    );
+    fireEvent.press(getByText('¾'));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith('1', { weightGrams: 150 });
+  });
+
+  it('usa a medida caseira quando o item traz householdMeasure', () => {
+    const { getByText } = render(
+      <ScanItemRow
+        item={{
+          ...withWeight,
+          weightGrams: 90,
+          householdMeasure: { label: 'colher de servir', grams: 45 },
+        }}
+        onChange={() => {}}
+        onRemove={() => {}}
+      />,
+    );
+    expect(getByText('2 colheres de servir · 90 g')).toBeTruthy();
+  });
+
+  it('ajuste não aparece sem weightGrams', () => {
+    const { queryByText } = render(
+      <ScanItemRow item={item} onChange={() => {}} onRemove={() => {}} />,
+    );
+    expect(queryByText('¾')).toBeNull();
+  });
+
+  it('ajuste não aparece com valuesError', () => {
+    const { queryByText } = render(
+      <ScanItemRow
+        item={{ ...withWeight, calories: 999999 }}
+        onChange={() => {}}
+        onRemove={() => {}}
+      />,
+    );
+    expect(queryByText('¾')).toBeNull();
+  });
+
+  it('ajuste não aparece no modo de edição', () => {
+    const { queryByText, getByText } = render(
+      <ScanItemRow item={withWeight} onChange={() => {}} onRemove={() => {}} />,
+    );
+    fireEvent.press(getByText('Editar'));
+    expect(queryByText('¾')).toBeNull();
   });
 });

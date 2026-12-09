@@ -1,0 +1,174 @@
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { colors, typography, spacing, radius } from '@theme';
+import { isValidScanWeight, roundScanAmount } from '@shared/utils/scan-portion';
+
+/** Atalhos relativos ao peso da análise (`baseWeightGrams`). */
+export const PORTION_FRACTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+
+const FRACTION_LABELS: Record<number, string> = {
+  0.5: '½',
+  0.75: '¾',
+  1: '1',
+  1.25: '1¼',
+  1.5: '1½',
+  2: '2',
+};
+
+interface Props {
+  weightGrams: number;
+  baseWeightGrams: number | null;
+  householdMeasure?: { label: string; grams: number } | null;
+  onChangeWeight: (grams: number) => void;
+}
+
+/** Tolerância para considerar um atalho "igual" ao peso atual. */
+const SELECTED_TOLERANCE_GRAMS = 0.5;
+
+function formatNumber(value: number): string {
+  return String(roundScanAmount(value)).replace('.', ',');
+}
+
+/** Plural simples da primeira palavra: colher→colheres, porção→porções, filé→filés. */
+function pluralizeWord(word: string): string {
+  if (word.endsWith('ão')) return `${word.slice(0, -2)}ões`;
+  if (word.endsWith('r') || word.endsWith('z')) return `${word}es`;
+  if (word.endsWith('l')) return `${word.slice(0, -1)}is`;
+  if (word.endsWith('s')) return word;
+  return `${word}s`;
+}
+
+function pluralizeLabel(label: string): string {
+  const [first = '', ...rest] = label.trim().split(/\s+/);
+  return [pluralizeWord(first), ...rest].join(' ');
+}
+
+/** Quantidade em meias medidas: 0.5 → "½", 2.5 → "2½". */
+function formatQuantity(quantity: number): string {
+  const whole = Math.floor(quantity);
+  const half = quantity - whole >= 0.5;
+  if (!half) return String(whole);
+  return whole === 0 ? '½' : `${whole}½`;
+}
+
+function measureText(quantity: number, label: string): string {
+  const name = quantity <= 1 ? label : pluralizeLabel(label);
+  return `${formatQuantity(quantity)} ${name}`;
+}
+
+export function PortionAdjuster({
+  weightGrams,
+  baseWeightGrams,
+  householdMeasure,
+  onChangeWeight,
+}: Props): React.JSX.Element | null {
+  if (householdMeasure && householdMeasure.grams > 0) {
+    const { label, grams } = householdMeasure;
+    // Peso fora do múltiplo: parte da meia medida mais próxima.
+    const nearestHalf = Math.round((weightGrams / grams) * 2) / 2;
+    const current = measureText(nearestHalf < 0.5 ? 0.5 : nearestHalf, label);
+    const upQty = nearestHalf + 0.5;
+    const downQty = Math.max(nearestHalf - 0.5, 0.5);
+    const upGrams = roundScanAmount(upQty * grams);
+    const downGrams = roundScanAmount(downQty * grams);
+    const upDisabled = !isValidScanWeight(upGrams);
+    const downDisabled = nearestHalf <= 0.5 || !isValidScanWeight(downGrams);
+    return (
+      <View style={styles.measureRow}>
+        <Pressable
+          onPress={() => onChangeWeight(downGrams)}
+          disabled={downDisabled}
+          accessibilityRole="button"
+          accessibilityLabel={`Diminuir para ${measureText(downQty, label)}, ${formatNumber(downGrams)} gramas`}
+          accessibilityState={{ disabled: downDisabled }}
+          style={[styles.stepBtn, downDisabled && styles.disabled]}
+          hitSlop={4}
+        >
+          <Text style={styles.stepText}>−</Text>
+        </Pressable>
+        <Text style={styles.measureText}>{`${current} · ${formatNumber(weightGrams)} g`}</Text>
+        <Pressable
+          onPress={() => onChangeWeight(upGrams)}
+          disabled={upDisabled}
+          accessibilityRole="button"
+          accessibilityLabel={`Aumentar para ${measureText(upQty, label)}, ${formatNumber(upGrams)} gramas`}
+          accessibilityState={{ disabled: upDisabled }}
+          style={[styles.stepBtn, upDisabled && styles.disabled]}
+          hitSlop={4}
+        >
+          <Text style={styles.stepText}>+</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  const base = baseWeightGrams != null && baseWeightGrams > 0 ? baseWeightGrams : weightGrams;
+  return (
+    <View style={styles.chips}>
+      {PORTION_FRACTIONS.map((fraction) => {
+        const target = roundScanAmount(base * fraction);
+        const disabled = !isValidScanWeight(target);
+        const selected = Math.abs(target - weightGrams) <= SELECTED_TOLERANCE_GRAMS;
+        const text = FRACTION_LABELS[fraction] ?? String(fraction);
+        return (
+          <Pressable
+            key={fraction}
+            onPress={() => onChangeWeight(target)}
+            disabled={disabled}
+            accessibilityRole="button"
+            accessibilityLabel={`${text} da porção, ${formatNumber(target)} gramas`}
+            accessibilityState={{ selected, disabled }}
+            style={[styles.chip, selected && styles.chipSelected, disabled && styles.disabled]}
+            hitSlop={4}
+          >
+            <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{text}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  measureRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  stepBtn: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.pill,
+    backgroundColor: colors.brandMutedSurface,
+  },
+  stepText: {
+    fontSize: typography.fontSize.md,
+    fontFamily: typography.fontFamily.bold,
+    color: colors.brandAnchor,
+  },
+  measureText: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: typography.fontSize.sm,
+    fontFamily: typography.fontFamily.semiBold,
+    color: colors.brandAnchor,
+  },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  chip: {
+    minWidth: 44,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.brandDividerStrong,
+    backgroundColor: colors.brandSurface,
+  },
+  chipSelected: { backgroundColor: colors.brandAnchor, borderColor: colors.brandAnchor },
+  chipText: {
+    fontSize: typography.fontSize.sm,
+    fontFamily: typography.fontFamily.semiBold,
+    color: colors.brandAnchor,
+  },
+  chipTextSelected: { color: colors.white },
+  disabled: { opacity: 0.4 },
+});

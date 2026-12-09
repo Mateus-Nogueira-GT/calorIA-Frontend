@@ -8,6 +8,7 @@ import {
   scanItemProblem,
 } from '@shared/utils/scan-portion';
 import { ConfidenceBadge } from './ConfidenceBadge';
+import { PortionAdjuster } from './PortionAdjuster';
 import type { ScanItem } from '@shared/services/scanner.service';
 
 interface Props {
@@ -124,6 +125,17 @@ export function ScanItemRow({
           <Text style={styles.remove}>✕</Text>
         </Pressable>
       </View>
+      {!editing &&
+      !valuesError &&
+      item.weightGrams != null &&
+      isValidScanWeight(item.weightGrams) ? (
+        <PortionAdjuster
+          weightGrams={item.weightGrams}
+          baseWeightGrams={item.baseWeightGrams ?? null}
+          householdMeasure={item.householdMeasure}
+          onChangeWeight={(weightGrams) => onChange(item.id, { weightGrams })}
+        />
+      ) : null}
       {editing ? (
         <View style={styles.macrosRow}>
           {NUM_FIELDS.map((f) => (
