@@ -11,6 +11,7 @@ import postgres from 'postgres'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { env } from '../../shared/env.js'
 import { AppError } from '../../shared/errors.js'
+import { getOrCreateReferralCode, redeemReferral } from '../referrals/referrals.service.js'
 import adminRoutes from './admin.routes.js'
 
 /**
@@ -27,6 +28,7 @@ if (url && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
   let adminAuth: Record<string, string>
   let userAuth: Record<string, string>
   const oldInvites = env.CREDIT_INVITES_ENABLED
+  const oldReferrals = env.REFERRALS_ENABLED
   const ADMIN = randomUUID()
   const B = randomUUID()
   const C = randomUUID()
@@ -38,7 +40,7 @@ if (url && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
     await db.unsafe(`DROP SCHEMA IF EXISTS credit_private CASCADE; DROP SCHEMA IF EXISTS public CASCADE; DROP SCHEMA IF EXISTS auth CASCADE; CREATE SCHEMA public; CREATE SCHEMA auth;
       DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon; END IF; IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated; END IF; END $$;
       CREATE TABLE auth.users(id uuid PRIMARY KEY, email text, created_at timestamptz DEFAULT now());
-      CREATE TABLE profiles(id uuid PRIMARY KEY, full_name text, is_admin boolean DEFAULT false, weight_kg numeric, created_at timestamptz DEFAULT now());
+      CREATE TABLE profiles(id uuid PRIMARY KEY, full_name text, is_admin boolean DEFAULT false, weight_kg numeric, height_cm numeric, goal text, created_at timestamptz DEFAULT now());
       CREATE TABLE meals(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, meal_date date DEFAULT current_date, created_at timestamptz DEFAULT now());
       CREATE TABLE diets(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, status text, created_at timestamptz DEFAULT now());
       CREATE TABLE diet_jobs(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, status text, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
@@ -49,6 +51,10 @@ if (url && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
       '20261021204335_credits_deletion_key_fix.sql',
       '20261023120000_credit_grants_unlimited.sql',
       '024_admin_indexes.sql',
+      '026_subscriptions.sql',
+      '027_credit_purchases.sql',
+      '028_credit_purchases_inflight_index.sql',
+      '038_referrals.sql',
     ])
       await db.unsafe(
         await readFile(
@@ -86,9 +92,10 @@ if (url && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
    */
   beforeEach(async () => {
     env.CREDIT_INVITES_ENABLED = true
+    env.REFERRALS_ENABLED = true
     logs.length = 0
     await db.unsafe(
-      'TRUNCATE credit_cancellations,credit_conversation_leases,credit_ledger,credit_welcome_claims,credit_invites,credit_operations,credit_wallets,profiles,auth.users,meals,diets,diet_jobs,streaks,ai_usage CASCADE',
+      'TRUNCATE credit_cancellations,credit_conversation_leases,credit_ledger,credit_welcome_claims,credit_invites,credit_operations,credit_wallets,referrals,referral_codes,profiles,auth.users,meals,diets,diet_jobs,streaks,ai_usage CASCADE',
     )
     await db`INSERT INTO auth.users(id,email,created_at) VALUES
       (${ADMIN},'dono@caloria.test',now()-interval '100 days'),
@@ -119,6 +126,7 @@ if (url && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
 
   afterAll(async () => {
     env.CREDIT_INVITES_ENABLED = oldInvites
+    env.REFERRALS_ENABLED = oldReferrals
     await app?.close()
     await db.end()
   })
@@ -403,6 +411,87 @@ if (url && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
         claimed_at: null,
         usage_since_claim: { debited_units: 0, photos: 0, messages: 0 },
       })
+    })
+  })
+  describe('indicações por usuário (cupom)', () => {
+    const post = (path: string, headers = adminAuth) =>
+      app.inject({ method: 'POST', url: `/admin${path}`, headers })
+
+    /** Conta nova com perfil completo, pronta para resgatar um cupom. */
+    async function friend() {
+      const id = randomUUID()
+      await db`INSERT INTO auth.users(id,email) VALUES (${id},${`amigo-${id}@exemplo.test`})`
+      await db`INSERT INTO profiles(id,full_name,height_cm,weight_kg,goal) VALUES (${id},'Amigo',170,70,'lose')`
+      return id
+    }
+    const redeem = (user: string, code: string) => redeemReferral(app, user, code)
+    const balance = async (user: string) =>
+      (await db`SELECT balance_units FROM credit_wallets WHERE user_id=${user}`)[0]?.balance_units
+
+    it('não admin recebe 404 e REFERRALS_ENABLED desligada também', async () => {
+      expect((await get('/referrals', userAuth)).statusCode).toBe(404)
+      expect((await post(`/referrals/${B}/disable`, userAuth)).statusCode).toBe(404)
+      env.REFERRALS_ENABLED = false
+      expect((await get('/referrals')).statusCode).toBe(404)
+      expect((await post(`/referrals/${B}/disable`)).statusCode).toBe(404)
+    })
+
+    it('lista agrega joined, rewarded, capped e créditos, por joined desc', async () => {
+      const { code } = await getOrCreateReferralCode(app, B)
+      const { code: codeC } = await getOrCreateReferralCode(app, C)
+      const [r1, r2, r3] = [await friend(), await friend(), await friend()]
+      for (const u of [r1, r2]) await redeem(u, code)
+      await redeem(r3, codeC)
+      await db`UPDATE referrals SET referrer_rewarded=false WHERE referred_id=${r2}`
+      const res = await get('/referrals')
+      expect(res.statusCode).toBe(200)
+      expect(res.json().items).toEqual([
+        {
+          userId: B,
+          name: 'Bruna Silva',
+          email: 'bruna.silva@exemplo.test',
+          code,
+          disabled: false,
+          joined: 2,
+          rewarded: 1,
+          capped: 1,
+          earnedCredits: 15,
+        },
+        {
+          userId: C,
+          name: 'Carlos 50%',
+          email: 'carlos@exemplo.test',
+          code: codeC,
+          disabled: false,
+          joined: 1,
+          rewarded: 1,
+          capped: 0,
+          earnedCredits: 15,
+        },
+      ])
+      expect((await get('/referrals?limit=1')).json().items).toHaveLength(1)
+      expect((await get('/referrals?limit=201')).statusCode).toBe(400)
+    })
+
+    it('desativar bloqueia o próximo resgate (410), mantém créditos já dados e reativar volta a aceitar', async () => {
+      const { code } = await getOrCreateReferralCode(app, B)
+      const first = await friend()
+      await redeem(first, code)
+      const before = [await balance(B), await balance(first)]
+      const off = await post(`/referrals/${B}/disable`)
+      expect(off.statusCode).toBe(200)
+      expect(off.json()).toEqual({ code, disabled: true })
+      expect((await get('/referrals')).json().items[0]).toMatchObject({ disabled: true, joined: 1 })
+      await expect(redeem(await friend(), code)).rejects.toMatchObject({ statusCode: 410 })
+      expect([await balance(B), await balance(first)]).toEqual(before)
+      const on = await post(`/referrals/${B}/enable`)
+      expect(on.json()).toEqual({ code, disabled: false })
+      expect((await redeem(await friend(), code)).granted).toBe(true)
+    })
+
+    it('usuário sem cupom: 404', async () => {
+      expect((await post(`/referrals/${C}/disable`)).statusCode).toBe(404)
+      expect((await post(`/referrals/${C}/enable`)).statusCode).toBe(404)
     })
   })
 })

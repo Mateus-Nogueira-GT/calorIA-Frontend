@@ -151,6 +151,10 @@ export const invitesQuerySchema = z.object({
   status: z.enum(inviteStatuses).optional(),
 })
 
+export const referralsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(100),
+})
+
 // ─── Liberação manual de créditos e acesso ilimitado ────────────────────────
 
 export const userIdParamsSchema = z.object({ id: z.string().uuid() })
