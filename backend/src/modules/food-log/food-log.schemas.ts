@@ -98,7 +98,8 @@ export const addMealBodySchema = z.object({
   /** 05/11 (S3): veio do scanner — guarda a dúvida para o coach. */
   scan: mealScanSchema.optional(),
   /** Peso e kcal que a IA estimou, antes da revisão (medição do scanner). */
-  aiEstimate: aiEstimateSchema.optional(),
+  // .catch: telemetria nunca bloqueia o registro — estimativa inválida é descartada.
+  aiEstimate: aiEstimateSchema.optional().catch(undefined),
 })
 
 /**

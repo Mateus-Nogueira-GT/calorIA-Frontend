@@ -372,7 +372,7 @@ describe('estimativa original da IA gravada no item (medição do scanner)', () 
 
   it('updateMeal sem as colunas (migração 036 ausente) edita como antes', async () => {
     const { fastify, calls } = fakeFastify([
-      ['SELECT quantity_g', [{ quantity_g: '300', ai_weight_grams: '320', ai_calories: '410' }]],
+      ['SELECT quantity_g', [{ quantity_g: '300', ai_weight_grams: null, ai_calories: null }]],
       [COLS, [{ n: 0 }]],
       patched,
     ])
@@ -383,13 +383,16 @@ describe('estimativa original da IA gravada no item (medição do scanner)', () 
   it('schema: aiEstimate é opcional e limitado; PATCH não aceita', () => {
     expect(addMealBodySchema.safeParse(body).success).toBe(true)
     expect(addMealBodySchema.safeParse({ ...body, aiEstimate }).success).toBe(true)
-    expect(
-      addMealBodySchema.safeParse({ ...body, aiEstimate: { weightGrams: 0, calories: 1 } }).success,
-    ).toBe(false)
-    expect(
-      addMealBodySchema.safeParse({ ...body, aiEstimate: { weightGrams: 1, calories: -1 } })
-        .success,
-    ).toBe(false)
+    // Inválida é descartada (não rejeita o corpo): telemetria não bloqueia o registro.
+    for (const bad of [
+      { weightGrams: 0, calories: 1 },
+      { weightGrams: 1, calories: -1 },
+      { weightGrams: 1, calories: 150000 },
+    ]) {
+      const r = addMealBodySchema.safeParse({ ...body, aiEstimate: bad })
+      expect(r.success).toBe(true)
+      expect(r.data?.aiEstimate).toBeUndefined()
+    }
     expect(updateMealBodySchema.parse({ ...body, aiEstimate })).not.toHaveProperty('aiEstimate')
   })
 })

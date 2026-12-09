@@ -138,18 +138,23 @@ Consulta (positivo = a IA subestima):
 ```sql
 -- Correção de porção por dia, últimos 30 dias
 SELECT
-  created_at::date AS dia,
+  m.meal_date AS dia,
   COUNT(*) AS itens,
-  ROUND(100.0 * COUNT(*) FILTER (WHERE quantity_g <> ai_weight_grams) / COUNT(*), 1) AS pct_corrigidos,
-  ROUND(AVG(100.0 * ABS(quantity_g - ai_weight_grams) / NULLIF(ai_weight_grams, 0)), 1) AS erro_abs_peso_pct,
-  ROUND(AVG(100.0 * (quantity_g - ai_weight_grams) / NULLIF(ai_weight_grams, 0)), 1) AS vies_peso_pct,
-  ROUND(AVG(100.0 * (calories - ai_calories) / NULLIF(ai_calories, 0)), 1) AS vies_kcal_pct
-FROM meal_items
-WHERE ai_weight_grams IS NOT NULL
-  AND created_at >= NOW() - interval '30 days'
+  ROUND(100.0 * COUNT(*) FILTER (WHERE mi.quantity_g <> mi.ai_weight_grams) / COUNT(*), 1) AS pct_corrigidos,
+  ROUND(AVG(100.0 * ABS(mi.quantity_g - mi.ai_weight_grams) / NULLIF(mi.ai_weight_grams, 0)), 1) AS erro_abs_peso_pct,
+  ROUND(AVG(100.0 * (mi.quantity_g - mi.ai_weight_grams) / NULLIF(mi.ai_weight_grams, 0)), 1) AS vies_peso_pct,
+  ROUND(AVG(100.0 * (mi.calories - mi.ai_calories) / NULLIF(mi.ai_calories, 0)), 1) AS vies_kcal_pct
+FROM meal_items mi
+JOIN meals m ON m.id = mi.meal_id
+WHERE mi.ai_weight_grams IS NOT NULL
+  AND m.meal_date >= CURRENT_DATE - 30
 GROUP BY 1
 ORDER BY 1 DESC;
 ```
+
+O dia vem de `meals.meal_date` (data local do usuário), não de `meal_items.created_at`:
+o PATCH apaga e reinsere o item, o que move o `created_at`. As colunas `ai_*` são
+`NUMERIC(8,2)`, a mesma precisão de `quantity_g`, então item intocado compara igual.
 
 Use esta consulta, não a aproximada anterior (cruzar `scan_cache` com `meal_items` por nome,
 confiança e horário). A aproximada subestima as correções: itens em que o usuário trocou o

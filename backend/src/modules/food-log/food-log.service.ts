@@ -292,11 +292,8 @@ export async function updateMeal(
     await insertMealItem(sql, mealId, { ...data, weightGrams }, withFiber)
 
     // Nunca grava zero: sem estimativa anterior (ou sem as colunas) nada é escrito.
-    if (
-      existing?.ai_weight_grams != null &&
-      existing.ai_calories != null &&
-      (await hasMealAiEstimateColumns(fastify))
-    ) {
+    // Valores não nulos de to_jsonb já provam que as colunas existem.
+    if (existing?.ai_weight_grams != null && existing.ai_calories != null) {
       await sql`
         UPDATE meal_items
         SET source = 'ai_vision', ai_weight_grams = ${Number(existing.ai_weight_grams)},

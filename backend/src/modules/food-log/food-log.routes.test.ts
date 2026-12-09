@@ -82,3 +82,31 @@ describe('POST /food-log — Idempotency-Key (C4)', () => {
     await app.close()
   })
 })
+
+describe('POST /food-log — aiEstimate inválida não bloqueia o registro', () => {
+  it('estimativa fora da faixa → 201 e a estimativa não é gravada', async () => {
+    const { app, fake, auth } = await buildTestApp()
+    const res = await app.inject({
+      method: 'POST',
+      url: '/food-log',
+      headers: auth,
+      payload: { ...body, aiEstimate: { weightGrams: 300, calories: 150000 } },
+    })
+    expect(res.statusCode).toBe(201)
+    expect(fake.calls.some((c) => c.sql.includes('ai_weight_grams'))).toBe(false)
+    await app.close()
+  })
+
+  it('estimativa válida continua sendo gravada', async () => {
+    const { app, fake, auth } = await buildTestApp()
+    const res = await app.inject({
+      method: 'POST',
+      url: '/food-log',
+      headers: auth,
+      payload: { ...body, aiEstimate: { weightGrams: 300, calories: 400 } },
+    })
+    expect(res.statusCode).toBe(201)
+    expect(fake.calls.some((c) => c.sql.includes('ai_weight_grams'))).toBe(true)
+    await app.close()
+  })
+})
