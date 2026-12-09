@@ -582,3 +582,63 @@ describe('estimativa original da IA (medição de correção de porção)', () =
     sent().forEach((p: object) => expect(p).not.toHaveProperty('aiEstimate'));
   });
 });
+
+describe('campos da tabela ao trocar de alimento', () => {
+  const tableItem = {
+    id: 't1',
+    name: 'Arroz cozido',
+    calories: 128,
+    protein: 2.5,
+    carbs: 28,
+    fat: 0.2,
+    fiber: 1.6,
+    weightGrams: 100,
+    confidence: 0.9,
+    nutritionSource: 'table' as const,
+    householdMeasure: { label: 'colher de servir', grams: 45 },
+    alternatives: [
+      { name: 'Macarrão cozido', calories: 150, protein: 5, carbs: 30, fat: 1, fiber: 1 },
+    ],
+  };
+  const current = () => useScannerStore.getState().items[0];
+
+  beforeEach(async () => {
+    useScannerStore.setState({ image: null, items: [], isAnalyzing: false, error: null });
+    jest.clearAllMocks();
+    scannerService.analyzePhoto.mockResolvedValue({
+      items: [tableItem],
+      acknowledge: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    });
+    await useScannerStore.getState().analyze('data:image/jpeg;base64,AAA');
+  });
+
+  it('escolher alternativa remove a medida caseira e marca origem ai', () => {
+    const before = current().aiEstimate;
+    useScannerStore.getState().chooseAlternative('t1', 0);
+    expect(current().nutritionSource).toBe('ai');
+    expect(current().householdMeasure).toBeUndefined();
+    expect(current().aiEstimate).toEqual(before);
+  });
+
+  it('renomear o item remove a medida caseira', () => {
+    const before = current().aiEstimate;
+    useScannerStore.getState().updateItem('t1', { name: 'Feijão cozido' });
+    expect(current().nutritionSource).toBe('ai');
+    expect(current().householdMeasure).toBeUndefined();
+    expect(current().aiEstimate).toEqual(before);
+  });
+
+  it('ajustar o peso mantém a medida caseira e a origem tabela', () => {
+    useScannerStore.getState().updateItem('t1', { weightGrams: 150 });
+    expect(current().nutritionSource).toBe('table');
+    expect(current().householdMeasure).toEqual({ label: 'colher de servir', grams: 45 });
+  });
+
+  it('renomear item sem origem não cria nutritionSource', () => {
+    useScannerStore.setState({
+      items: [{ ...current(), nutritionSource: undefined, householdMeasure: undefined }],
+    });
+    useScannerStore.getState().updateItem('t1', { name: 'Feijão cozido' });
+    expect(current().nutritionSource).toBeUndefined();
+  });
+});

@@ -75,6 +75,13 @@ function fromAnalysis(item: ScanItem): ScanItem {
   };
 }
 
+/** Origem tabela e medida caseira pertencem ao alimento reconhecido: ao trocar de alimento somem. */
+function withoutTableFields(item: ScanItem): ScanItem {
+  const next = { ...item };
+  delete next.householdMeasure;
+  return next.nutritionSource ? { ...next, nutritionSource: 'ai' } : next;
+}
+
 /** Dúvida que vai para o diário (o servidor aceita até 2 nomes de 60 caracteres). */
 function scanDoubt(item: ScanItem): { confidence: number; alternatives: string[] } {
   return {
@@ -162,19 +169,20 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
           patch.weightGrams === undefined
             ? s.invalidWeightIds
             : s.invalidWeightIds.filter((value) => value !== id),
-        items: s.items.map((item) =>
-          item.id !== id
-            ? item
-            : {
-                ...item,
-                ...(patch.weightGrams != null ? scaleScanPortion(item, patch.weightGrams) : {}),
-                ...patch,
-                // Mexer num valor = o usuário assumiu os números do nome atual.
-                ...(VALUE_KEYS.some((k) => k in patch)
-                  ? { valuesFrom: (patch.name ?? item.name).trim(), reviewed: true }
-                  : {}),
-              },
-        ),
+        items: s.items.map((item) => {
+          if (item.id !== id) return item;
+          const updated: ScanItem = {
+            ...item,
+            ...(patch.weightGrams != null ? scaleScanPortion(item, patch.weightGrams) : {}),
+            ...patch,
+            // Mexer num valor = o usuário assumiu os números do nome atual.
+            ...(VALUE_KEYS.some((k) => k in patch)
+              ? { valuesFrom: (patch.name ?? item.name).trim(), reviewed: true }
+              : {}),
+          };
+          const renamed = patch.name !== undefined && patch.name.trim() !== item.valuesFrom;
+          return renamed ? withoutTableFields(updated) : updated;
+        }),
       };
     }),
 
@@ -198,7 +206,7 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
           fat: unscale(item.fat) ?? 0,
           fiber: unscale(item.fiber),
         };
-        return {
+        return withoutTableFields({
           ...item,
           name: alt.name,
           calories: alt.calories * ratio,
@@ -209,7 +217,7 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
           valuesFrom: alt.name,
           reviewed: true,
           alternatives: item.alternatives?.map((a, i) => (i === index ? previous : a)),
-        };
+        });
       }),
     })),
 
