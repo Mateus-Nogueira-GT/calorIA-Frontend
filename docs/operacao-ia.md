@@ -124,6 +124,37 @@ de cache, inclusive para `NOT_FOOD`. A configuração `OPENAI_VISION_DETAIL=low`
 volta a usar as chaves anteriores. O detalhe mais alto pode alterar o uso de tokens
 e a latência. Verifique ambos em conjunto com as taxas de 422 e 502.
 
+### Correção de porção pelo usuário
+
+A migração `036_meal_items_ai_estimate.sql` guarda o peso e as kcal originais da IA em
+`meal_items.ai_weight_grams` e `meal_items.ai_calories`. Itens com essa estimativa têm
+`source = 'ai_vision'`; o PATCH preserva os valores originais. Ordem de aplicação:
+
+1. Aplique a `036` no Supabase (idempotente; sem ela o app grava como antes).
+2. Faça o deploy do backend e depois publique o app. Só itens novos têm a estimativa.
+
+Consulta (positivo = a IA subestima):
+
+```sql
+-- Correção de porção por dia, últimos 30 dias
+SELECT
+  created_at::date AS dia,
+  COUNT(*) AS itens,
+  ROUND(100.0 * COUNT(*) FILTER (WHERE quantity_g <> ai_weight_grams) / COUNT(*), 1) AS pct_corrigidos,
+  ROUND(AVG(100.0 * ABS(quantity_g - ai_weight_grams) / NULLIF(ai_weight_grams, 0)), 1) AS erro_abs_peso_pct,
+  ROUND(AVG(100.0 * (quantity_g - ai_weight_grams) / NULLIF(ai_weight_grams, 0)), 1) AS vies_peso_pct,
+  ROUND(AVG(100.0 * (calories - ai_calories) / NULLIF(ai_calories, 0)), 1) AS vies_kcal_pct
+FROM meal_items
+WHERE ai_weight_grams IS NOT NULL
+  AND created_at >= NOW() - interval '30 days'
+GROUP BY 1
+ORDER BY 1 DESC;
+```
+
+Use esta consulta, não a aproximada anterior (cruzar `scan_cache` com `meal_items` por nome,
+confiança e horário). A aproximada subestima as correções: itens em que o usuário trocou o
+alimento ou digitou as kcal são salvos como manuais e somem do cruzamento.
+
 ## Manutenção — `scan_cache` cresce sem limite
 
 A janela de 24h do cache de foto (`018_scan_cache.sql`) só é aplicada na LEITURA
@@ -139,7 +170,8 @@ DELETE FROM scan_cache WHERE created_at < NOW() - interval '7 days';
 ## Migrações desta camada
 
 `017_diet_jobs_step_lock.sql` (obrigatória antes do deploy), `018_scan_cache.sql`,
-`019_ai_usage_context.sql`.
+`019_ai_usage_context.sql`, `036_meal_items_ai_estimate.sql` (peso e kcal originais
+do scanner; ver "Qualidade visual do scanner").
 
 ## Canário de troca de modelo
 
