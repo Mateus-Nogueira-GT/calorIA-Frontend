@@ -186,7 +186,7 @@ tabela não passa pela correção 4/4/9; teto, arredondamento e não-negativos c
 - **Aplicação:** `037_foods_scanner_reference.sql` manualmente no SQL Editor do
   Supabase. Nenhuma outra migração é necessária antes ou depois. O scanner relê a
   tabela a cada 10 min, então a 037 é percebida em até 10 min, sem redeploy.
-- **Medidas de frutas:** só pela parte comestível (a TACO é por 100 g comestíveis); medidas de unidade inteira com casca, caroço ou semente não são usadas (ficam sem medida). Se a 037 já foi aplicada, reexecutá-la atualiza as colunas de porção (o `ON CONFLICT` as atualiza).
+- **Medidas de frutas:** só pela parte comestível (a TACO é por 100 g comestíveis). Medidas de unidade com casca, caroço ou semente foram trocadas por uma medida IBGE só de polpa (banana fatia, laranja gomo, abacate colher de sopa) ou ficam NULL quando não há (mamão, melancia, manga). Se a 037 já foi aplicada, reexecutá-la atualiza as colunas de porção (o `ON CONFLICT` as atualiza).
 - **Sem a 037:** o scanner se comporta como no Plano 2 (sem `referenceKey`, sem
   `nutritionSource`), sem erro.
 - **Só com `OPENAI_VISION_PROMPT=v4`.** Com `v3` a tabela é ignorada.
