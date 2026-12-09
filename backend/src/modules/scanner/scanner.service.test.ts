@@ -559,8 +559,7 @@ describe('configuração de prompt e raciocínio da visão', () => {
     const keys = new Set<string>()
     for (const p of ['v3', 'v4'] as const)
       for (const d of ['low', 'high'] as const)
-        for (const e of ['low', 'medium', 'high'] as const)
-          keys.add(scannerCacheVersion(p, d, e))
+        for (const e of ['low', 'medium', 'high'] as const) keys.add(scannerCacheVersion(p, d, e))
     expect(keys.size).toBe(12)
   })
 
