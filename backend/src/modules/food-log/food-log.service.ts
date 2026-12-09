@@ -9,6 +9,7 @@ import {
   type Meal,
   type UpdateMealBody,
 } from './food-log.schemas.js'
+import { hasMealAiEstimateColumns } from './meal-ai-estimate-columns.js'
 import { hasMealFiberColumns } from './meal-fiber-columns.js'
 import { hasMealIdempotencyColumn } from './meal-idempotency-column.js'
 import { hasMealScanColumns } from './meal-scan-columns.js'
@@ -195,6 +196,7 @@ export async function addMeal(
       : null
   const withFiber = await hasMealFiberColumns(fastify)
   const withScan = data.scan ? await hasMealScanColumns(fastify) : false
+  const withAiEstimate = data.aiEstimate ? await hasMealAiEstimateColumns(fastify) : false
 
   const created = await fastify.db.begin(async (sql) => {
     // Data local do cliente quando presente; CURRENT_DATE (UTC) como fallback
@@ -222,6 +224,14 @@ export async function addMeal(
         UPDATE meal_items
         SET source = 'ai_vision', ai_confidence = ${data.scan.confidence},
             ai_alternatives = ${data.scan.alternatives}
+        WHERE meal_id = ${meal.id}
+      `
+    }
+    if (withAiEstimate && data.aiEstimate) {
+      await sql`
+        UPDATE meal_items
+        SET source = 'ai_vision', ai_weight_grams = ${data.aiEstimate.weightGrams},
+            ai_calories = ${data.aiEstimate.calories}
         WHERE meal_id = ${meal.id}
       `
     }
@@ -265,16 +275,35 @@ export async function updateMeal(
     // Mesmo modelo do POST: um item com os valores informados; o trigger
     // recalcula os totais da refeição.
     // PATCHs antigos não conhecem peso; preserva a quantidade já revisada no scanner.
+    // Lê também a estimativa original da IA (to_jsonb não falha sem a migration 036):
+    // o item é apagado e reinserido, e ela precisa sobreviver à edição.
     let weightGrams = data.weightGrams
-    if (weightGrams === undefined) {
-      const [existing] = await sql<{ quantity_g: string }[]>`
-        SELECT quantity_g FROM meal_items WHERE meal_id = ${mealId}
-        ORDER BY created_at ASC LIMIT 1
-      `
-      if (existing) weightGrams = Number(existing.quantity_g)
-    }
+    const [existing] = await sql<
+      { quantity_g: string; ai_weight_grams: string | null; ai_calories: string | null }[]
+    >`
+      SELECT quantity_g,
+             to_jsonb(mi)->>'ai_weight_grams' AS ai_weight_grams,
+             to_jsonb(mi)->>'ai_calories' AS ai_calories
+      FROM meal_items mi WHERE mi.meal_id = ${mealId}
+      ORDER BY mi.created_at ASC LIMIT 1
+    `
+    if (weightGrams === undefined && existing) weightGrams = Number(existing.quantity_g)
     await sql`DELETE FROM meal_items WHERE meal_id = ${mealId}`
     await insertMealItem(sql, mealId, { ...data, weightGrams }, withFiber)
+
+    // Nunca grava zero: sem estimativa anterior (ou sem as colunas) nada é escrito.
+    if (
+      existing?.ai_weight_grams != null &&
+      existing.ai_calories != null &&
+      (await hasMealAiEstimateColumns(fastify))
+    ) {
+      await sql`
+        UPDATE meal_items
+        SET source = 'ai_vision', ai_weight_grams = ${Number(existing.ai_weight_grams)},
+            ai_calories = ${Number(existing.ai_calories)}
+        WHERE meal_id = ${mealId}
+      `
+    }
 
     return {
       id: meal.id,

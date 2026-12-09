@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { fakeFastify } from '../../shared/testing/fake-fastify.js'
 import { MEAL_LIMITS, addMealBodySchema, updateMealBodySchema } from './food-log.schemas.js'
 import { addMeal, getSummary, listMeals, updateMeal } from './food-log.service.js'
+import { __resetMealAiEstimateColumnsCache } from './meal-ai-estimate-columns.js'
 import { __resetMealFiberColumnsCache } from './meal-fiber-columns.js'
 import { __resetMealIdempotencyColumnCache } from './meal-idempotency-column.js'
 import { __resetMealScanColumnsCache } from './meal-scan-columns.js'
@@ -21,6 +22,7 @@ const body = {
 beforeEach(() => {
   __resetMealFiberColumnsCache()
   __resetMealScanColumnsCache()
+  __resetMealAiEstimateColumnsCache()
   __resetMealIdempotencyColumnCache()
 })
 
@@ -293,6 +295,102 @@ describe('dúvida do scanner gravada no registro (05/11, S3)', () => {
   it('PATCH não aceita scan: a edição troca o item e a dúvida some', () => {
     const parsed = updateMealBodySchema.parse({ ...body, scan })
     expect(parsed).not.toHaveProperty('scan')
+  })
+})
+
+describe('estimativa original da IA gravada no item (medição do scanner)', () => {
+  const aiEstimate = { weightGrams: 320, calories: 410 }
+  const inserted = ['INSERT INTO meals', [{ id: MEAL, logged_at: '2026-12-09 12:00:00+00' }]] as [
+    string,
+    unknown[],
+  ]
+  const patched = [
+    'UPDATE meals',
+    [{ id: MEAL, logged_at: '2026-12-09 12:00:00+00', meal_type: 'lunch' }],
+  ] as [string, unknown[]]
+
+  it('addMeal com aiEstimate e colunas presentes grava ai_weight_grams, ai_calories e source ai_vision', async () => {
+    const { fastify, calls } = fakeFastify([
+      ['ai_weight_grams', [{ n: 2 }]],
+      [COLS, [{ n: 2 }]],
+      inserted,
+    ])
+    await addMeal(fastify, USER, { ...body, aiEstimate })
+    const upd = calls.find((c) => c.sql.includes('UPDATE meal_items'))
+    expect(upd?.sql).toContain('ai_weight_grams')
+    expect(upd?.sql).toContain('ai_calories')
+    expect(upd?.sql).toContain("'ai_vision'")
+    expect(upd?.params).toEqual(expect.arrayContaining([320, 410, MEAL]))
+  })
+
+  it('addMeal com aiEstimate e sem colunas grava como antes', async () => {
+    const { fastify, calls } = fakeFastify([
+      ['ai_weight_grams', [{ n: 0 }]],
+      [COLS, [{ n: 2 }]],
+      inserted,
+    ])
+    await addMeal(fastify, USER, { ...body, aiEstimate })
+    const writes = calls.filter((c) => !c.sql.includes(COLS))
+    expect(writes.some((c) => c.sql.includes('ai_weight_grams'))).toBe(false)
+    expect(calls.some((c) => c.sql.includes('UPDATE meal_items'))).toBe(false)
+  })
+
+  it('addMeal sem aiEstimate (app antigo) não toca nas colunas', async () => {
+    const { fastify, calls } = fakeFastify([[COLS, [{ n: 2 }]], inserted])
+    await addMeal(fastify, USER, body)
+    expect(calls.some((c) => c.sql.includes('UPDATE meal_items'))).toBe(false)
+  })
+
+  it('updateMeal preserva ai_weight_grams e ai_calories do item anterior', async () => {
+    const { fastify, calls } = fakeFastify([
+      [
+        'SELECT quantity_g',
+        [{ quantity_g: '300', ai_weight_grams: '320.0', ai_calories: '410.0' }],
+      ],
+      [COLS, [{ n: 2 }]],
+      patched,
+    ])
+    await updateMeal(fastify, USER, MEAL, body)
+    const iDelete = calls.findIndex((c) => c.sql.includes('DELETE FROM meal_items'))
+    const iUpd = calls.findIndex((c) => c.sql.includes('UPDATE meal_items'))
+    expect(iUpd).toBeGreaterThan(iDelete)
+    expect(calls[iUpd].sql).toContain('ai_weight_grams')
+    expect(calls[iUpd].params).toEqual(expect.arrayContaining([320, 410, MEAL]))
+  })
+
+  it('updateMeal sem estimativa anterior não grava zeros', async () => {
+    const { fastify, calls } = fakeFastify([
+      ['SELECT quantity_g', [{ quantity_g: '300', ai_weight_grams: null, ai_calories: null }]],
+      [COLS, [{ n: 2 }]],
+      patched,
+    ])
+    await updateMeal(fastify, USER, MEAL, body)
+    expect(calls.some((c) => c.sql.includes('UPDATE meal_items'))).toBe(false)
+    const ins = calls.find((c) => c.sql.includes('INSERT INTO meal_items'))
+    expect(ins?.params).not.toContain(0)
+  })
+
+  it('updateMeal sem as colunas (migração 036 ausente) edita como antes', async () => {
+    const { fastify, calls } = fakeFastify([
+      ['SELECT quantity_g', [{ quantity_g: '300', ai_weight_grams: '320', ai_calories: '410' }]],
+      [COLS, [{ n: 0 }]],
+      patched,
+    ])
+    await updateMeal(fastify, USER, MEAL, body)
+    expect(calls.some((c) => c.sql.includes('UPDATE meal_items'))).toBe(false)
+  })
+
+  it('schema: aiEstimate é opcional e limitado; PATCH não aceita', () => {
+    expect(addMealBodySchema.safeParse(body).success).toBe(true)
+    expect(addMealBodySchema.safeParse({ ...body, aiEstimate }).success).toBe(true)
+    expect(
+      addMealBodySchema.safeParse({ ...body, aiEstimate: { weightGrams: 0, calories: 1 } }).success,
+    ).toBe(false)
+    expect(
+      addMealBodySchema.safeParse({ ...body, aiEstimate: { weightGrams: 1, calories: -1 } })
+        .success,
+    ).toBe(false)
+    expect(updateMealBodySchema.parse({ ...body, aiEstimate })).not.toHaveProperty('aiEstimate')
   })
 })
 
