@@ -41,3 +41,7 @@ jobs:
         run: npx vitest run src/modules/subscriptions/
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/caloria_credits_test
+      - name: Cupom de indicação (resgate, teto mensal, concorrência) em banco descartável
+        run: npx vitest run src/modules/referrals/
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/caloria_credits_test
