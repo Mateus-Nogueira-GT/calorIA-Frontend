@@ -174,11 +174,42 @@ espaço. Rode periodicamente até isso ser automatizado (ex.: cron/job agendado)
 DELETE FROM scan_cache WHERE created_at < NOW() - interval '7 days';
 ```
 
+## Tabela de referência do scanner
+
+Para os alimentos preparados mais comuns (50 linhas da TACO em `foods`, coluna
+`scanner_key`), o scanner usa a tabela: o modelo estima o peso e escolhe a chave
+(`referenceKey`); calorias e macros saem de tabela × peso e a resposta traz
+`nutritionSource: 'table'` e a medida caseira (`householdMeasure`). Fora da tabela,
+ou sem chave, vale a estimativa do modelo (`nutritionSource: 'ai'`). O kcal da
+tabela não passa pela correção 4/4/9; teto, arredondamento e não-negativos continuam.
+
+- **Aplicação:** `037_foods_scanner_reference.sql` manualmente no SQL Editor do
+  Supabase. Nenhuma outra migração é necessária antes ou depois. O scanner relê a
+  tabela a cada 10 min, então a 037 é percebida em até 10 min, sem redeploy.
+- **Sem a 037:** o scanner se comporta como no Plano 2 (sem `referenceKey`, sem
+  `nutritionSource`), sem erro.
+- **Só com `OPENAI_VISION_PROMPT=v4`.** Com `v3` a tabela é ignorada.
+- **Incluir um alimento:** `INSERT` em `foods` com `scanner_key`, `source`, `external_id`
+  = número do alimento na TACO (obrigatório) e, no comentário da linha, o código IBGE
+  da POF 2008–2009 da medida caseira (obrigatório). Nunca preencher valores de memória.
+  Sem medida confiável, `serving_label` e `serving_size_g` ficam NULL.
+- **Cache:** a chave inclui um `fingerprint` do conteúdo da tabela; editar, incluir ou
+  desativar uma linha renova o cache sozinho (em até 10 min). Mudar o texto da seção
+  do prompt (`referencePromptSection`) **não** altera o fingerprint: é preciso subir
+  `SCANNER_ANALYSIS_VERSION_V4` em `scanner.prompt.ts`.
+- **Tamanho:** as chaves entram como `enum` do Structured Outputs. Se a tabela crescer
+  muito (centenas de linhas), conferir os limites do provedor para enum e o aumento
+  de tokens do prompt antes de publicar.
+- **Medição:** `docs/qa/scanner-porcao/resultado-plano-3.md` (avaliador com
+  `SCANNER_EVAL_REFERENCE`, só para avaliação; não é variável de runtime).
+
 ## Migrações desta camada
 
 `017_diet_jobs_step_lock.sql` (obrigatória antes do deploy), `018_scan_cache.sql`,
 `019_ai_usage_context.sql`, `036_meal_items_ai_estimate.sql` (peso e kcal originais
-do scanner; ver "Qualidade visual do scanner").
+do scanner; ver "Qualidade visual do scanner"), `037_foods_scanner_reference.sql`
+(tabela de referência; ver "Tabela de referência do scanner", opcional: sem ela o
+scanner segue como no Plano 2).
 
 ## Canário de troca de modelo
 
