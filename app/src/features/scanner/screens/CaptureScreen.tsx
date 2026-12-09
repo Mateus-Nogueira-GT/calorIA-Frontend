@@ -8,6 +8,9 @@ import { ScannerViewfinder } from '../components/ScannerViewfinder';
 import type { ScannerStackScreenProps } from '@navigation/types';
 import { showAlert } from '@shared/utils/show-alert';
 
+export const CAPTURE_TIP =
+  'De cima, com o prato inteiro e um talher ao lado: assim a estimativa de peso fica melhor.';
+
 type Props = ScannerStackScreenProps<'Capture'>;
 
 /**
@@ -31,6 +34,9 @@ export function CaptureScreen({ navigation }: Props): React.JSX.Element {
     <SafeAreaView style={styles.safe}>
       <View style={styles.content}>
         <Text style={styles.title}>Fotografe seu prato</Text>
+        <Text accessibilityRole="text" style={styles.tip}>
+          {CAPTURE_TIP}
+        </Text>
         {Platform.OS === 'web' ? (
           <ScannerViewfinder onPickImage={go} isAnalyzing={false} />
         ) : (
@@ -53,6 +59,12 @@ const styles = StyleSheet.create({
     fontSize: 22,
     color: colors.brandAnchor,
     fontFamily: typography.fontFamily.bold,
+    textAlign: 'center',
+  },
+  tip: {
+    fontSize: typography.fontSize.sm,
+    color: colors.brandTextMuted,
+    fontFamily: typography.fontFamily.regular,
     textAlign: 'center',
   },
   actions: { gap: spacing.md },
