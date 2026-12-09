@@ -27,8 +27,14 @@ export const colors = {
   textDisabled: '#737780',
   border: '#DEDAD3',
   success: '#28A745',
+  /** Verde para texto: 5,3:1 sobre branco (o `success` fica em ~3:1). */
+  successText: '#1E7B34',
   warning: '#FFC107',
+  /** Âmbar para texto: 6:1 sobre branco (o `warning` fica em ~1,6:1). */
+  warningText: '#8A5A00',
   error: '#DC3545',
+  /** Vermelho para texto em superfícies creme: 5,6:1 (o `error` fica em ~4:1). */
+  errorText: '#B02A37',
   info: '#17A2B8',
   tabBarBackground: '#FFFFFF',
   tabBarActive: '#BD421B',

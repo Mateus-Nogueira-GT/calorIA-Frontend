@@ -178,11 +178,11 @@ it('mostra alimentos separados e revisa peso, nutrientes e total pela mesma a√ß√
     <ScanResultScreen navigation={navigation} route={{ key: 'k', name: 'ScanResult' } as never} />,
   );
   expect(tree.getAllByText('Peso estimado: 200 g')).toHaveLength(2);
-  expect(tree.getByText('Total: 590 kcal')).toBeTruthy();
+  expect(tree.getByLabelText('Total: 590 kcal')).toBeTruthy();
   fireEvent.press(tree.getByLabelText('Editar Arroz'));
   fireEvent.changeText(tree.getByTestId('scan-item-weightGrams'), '100');
   expect(tree.getByTestId('scan-item-calories').props.value).toBe('130');
-  expect(tree.getByText('Total: 460 kcal')).toBeTruthy();
+  expect(tree.getByLabelText('Total: 460 kcal')).toBeTruthy();
   fireEvent.press(tree.getByText('Concluir'));
   expect(tree.getByText('Peso estimado: 100 g')).toBeTruthy();
   expect(tree.getByText('130 kcal')).toBeTruthy();

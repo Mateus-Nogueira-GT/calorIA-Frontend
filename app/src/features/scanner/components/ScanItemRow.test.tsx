@@ -254,9 +254,9 @@ describe('ScanItemRow — ajuste de porção', () => {
     const { getByText } = render(
       <ScanItemRow item={withWeight} onChange={onChange} onRemove={() => {}} />,
     );
-    fireEvent.press(getByText('¾'));
+    fireEvent.press(getByText('½'));
     expect(onChange).toHaveBeenCalledTimes(1);
-    expect(onChange).toHaveBeenCalledWith('1', { weightGrams: 150 });
+    expect(onChange).toHaveBeenCalledWith('1', { weightGrams: 100 });
   });
 
   it('usa a medida caseira quando o item traz householdMeasure', () => {
@@ -278,7 +278,7 @@ describe('ScanItemRow — ajuste de porção', () => {
     const { queryByText } = render(
       <ScanItemRow item={item} onChange={() => {}} onRemove={() => {}} />,
     );
-    expect(queryByText('¾')).toBeNull();
+    expect(queryByText('1½')).toBeNull();
   });
 
   it('ajuste não aparece com valuesError', () => {
@@ -289,7 +289,7 @@ describe('ScanItemRow — ajuste de porção', () => {
         onRemove={() => {}}
       />,
     );
-    expect(queryByText('¾')).toBeNull();
+    expect(queryByText('1½')).toBeNull();
   });
 
   it('ajuste não aparece no modo de edição', () => {
@@ -297,7 +297,7 @@ describe('ScanItemRow — ajuste de porção', () => {
       <ScanItemRow item={withWeight} onChange={() => {}} onRemove={() => {}} />,
     );
     fireEvent.press(getByText('Editar'));
-    expect(queryByText('¾')).toBeNull();
+    expect(queryByText('1½')).toBeNull();
   });
 
   it('item manual (sem peso da análise) não mostra atalhos de fração', () => {
@@ -305,7 +305,7 @@ describe('ScanItemRow — ajuste de porção', () => {
       <ScanItemRow item={{ ...item, weightGrams: 100 }} onChange={() => {}} onRemove={() => {}} />,
     );
     expect(queryByText('½')).toBeNull();
-    expect(queryByText('Porção:')).toBeNull();
+    expect(queryByText('Quanto você comeu da estimativa?')).toBeNull();
   });
 
   it('peso estimado usa vírgula decimal', () => {
@@ -317,5 +317,71 @@ describe('ScanItemRow — ajuste de porção', () => {
       />,
     );
     expect(getByText('Peso estimado: 112,5 g')).toBeTruthy();
+  });
+});
+
+describe('ScanItemRow — ordem e leitura do cartão', () => {
+  const withWeight = { ...item, weightGrams: 90, baseWeightGrams: 90 };
+  const alternatives = [
+    { name: 'Filé de peixe', calories: 100, protein: 20, carbs: 0, fat: 2, fiber: 0 },
+  ];
+
+  it('com medida caseira não repete o peso fora da linha do ajuste', () => {
+    const { queryByText, getByText } = render(
+      <ScanItemRow
+        item={{ ...withWeight, householdMeasure: { label: 'colher de servir', grams: 45 } }}
+        onChange={() => {}}
+        onRemove={() => {}}
+      />,
+    );
+    expect(getByText('2 colheres de servir · 90 g')).toBeTruthy();
+    expect(queryByText('Peso estimado: 90 g')).toBeNull();
+  });
+
+  it('sem medida caseira a linha de peso continua', () => {
+    const { getByText } = render(
+      <ScanItemRow item={{ ...item, weightGrams: 90 }} onChange={() => {}} onRemove={() => {}} />,
+    );
+    expect(getByText('Peso estimado: 90 g')).toBeTruthy();
+  });
+
+  it('com confiança baixa a pergunta do alimento vem antes do ajuste de porção', () => {
+    const { toJSON } = render(
+      <ScanItemRow
+        item={{ ...withWeight, confidence: 0.5, alternatives }}
+        onChange={() => {}}
+        onRemove={() => {}}
+      />,
+    );
+    const text = JSON.stringify(toJSON());
+    expect(text.indexOf('Qual alimento aparece na foto?')).toBeGreaterThan(-1);
+    expect(text.indexOf('Qual alimento aparece na foto?')).toBeLessThan(
+      text.indexOf('Quanto você comeu da estimativa?'),
+    );
+  });
+
+  it('com confiança alta "É outro alimento?" fica depois do ajuste', () => {
+    const { toJSON } = render(
+      <ScanItemRow
+        item={{ ...withWeight, confidence: 0.9, alternatives }}
+        onChange={() => {}}
+        onRemove={() => {}}
+      />,
+    );
+    const text = JSON.stringify(toJSON());
+    expect(text.indexOf('É outro alimento?')).toBeGreaterThan(
+      text.indexOf('Quanto você comeu da estimativa?'),
+    );
+  });
+
+  it('selo de confiança só aparece abaixo de 85%', () => {
+    const { queryByText, rerender } = render(
+      <ScanItemRow item={{ ...item, confidence: 0.9 }} onChange={() => {}} onRemove={() => {}} />,
+    );
+    expect(queryByText('90% de confiança')).toBeNull();
+    rerender(
+      <ScanItemRow item={{ ...item, confidence: 0.84 }} onChange={() => {}} onRemove={() => {}} />,
+    );
+    expect(queryByText('84% de confiança')).toBeTruthy();
   });
 });

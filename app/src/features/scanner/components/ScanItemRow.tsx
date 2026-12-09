@@ -7,7 +7,7 @@ import {
   scaleScanPortion,
   scanItemProblem,
 } from '@shared/utils/scan-portion';
-import { ConfidenceBadge } from './ConfidenceBadge';
+import { ConfidenceBadge, HIGH_CONFIDENCE } from './ConfidenceBadge';
 import { PortionAdjuster, formatNumber } from './PortionAdjuster';
 import type { ScanItem } from '@shared/services/scanner.service';
 
@@ -89,6 +89,36 @@ export function ScanItemRow({
   // Valor impossível (ex.: 999.999 kcal): não exibe o número, mostra o erro.
   const valuesError = scanItemProblem(item);
 
+  const showAdjuster =
+    !editing && !valuesError && item.weightGrams != null && isValidScanWeight(item.weightGrams);
+  // Com medida caseira, a linha do ajuste já traz os gramas: não repete o peso.
+  const adjusterShowsWeight = showAdjuster && (item.householdMeasure?.grams ?? 0) > 0;
+  // Com dúvida sobre o alimento, a pergunta vem antes da porção: trocar muda os valores.
+  const askFoodFirst = alternatives.length > 0 && item.confidence < CHECK_FOOD_BELOW;
+
+  const alternativesBlock =
+    alternatives.length > 0 ? (
+      <View style={styles.alternatives}>
+        <Text style={styles.altLabel}>
+          {askFoodFirst ? 'Qual alimento aparece na foto?' : 'É outro alimento?'}
+        </Text>
+        <View style={styles.altChips}>
+          {alternatives.map((alt, index) => (
+            <Pressable
+              key={`${alt.name}-${index}`}
+              onPress={() => onChooseAlternative?.(item.id, index)}
+              accessibilityRole="button"
+              accessibilityLabel={`Trocar para ${alt.name}`}
+              style={styles.altChip}
+              hitSlop={4}
+            >
+              <Text style={styles.altChipText}>{alt.name}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+    ) : null;
+
   return (
     <View style={styles.card}>
       <View style={styles.headerRow}>
@@ -104,11 +134,13 @@ export function ScanItemRow({
         ) : (
           <View style={styles.readInfo}>
             <Text style={styles.readName}>{item.name}</Text>
-            <Text style={styles.readWeight}>
-              {item.weightGrams == null
-                ? 'Peso não informado'
-                : `Peso estimado: ${formatNumber(item.weightGrams)} g`}
-            </Text>
+            {adjusterShowsWeight ? null : (
+              <Text style={styles.readWeight}>
+                {item.weightGrams == null
+                  ? 'Peso não informado'
+                  : `Peso estimado: ${formatNumber(item.weightGrams)} g`}
+              </Text>
+            )}
             {valuesError ? null : <Text style={styles.readMacros}>{macroSummary(item)}</Text>}
           </View>
         )}
@@ -121,14 +153,20 @@ export function ScanItemRow({
           hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="Remover"
+          style={styles.removeBtn}
         >
           <Text style={styles.remove}>✕</Text>
         </Pressable>
       </View>
-      {!editing &&
-      !valuesError &&
-      item.weightGrams != null &&
-      isValidScanWeight(item.weightGrams) ? (
+      {staleValues ? (
+        <Text style={styles.staleValues} accessibilityRole="alert">
+          {`Os valores ainda são de "${item.valuesFrom}". Confira${
+            alternatives.length ? ' ou toque numa opção abaixo' : ''
+          }.`}
+        </Text>
+      ) : null}
+      {askFoodFirst ? alternativesBlock : null}
+      {showAdjuster && item.weightGrams != null ? (
         <PortionAdjuster
           weightGrams={item.weightGrams}
           baseWeightGrams={item.baseWeightGrams ?? null}
@@ -188,51 +226,24 @@ export function ScanItemRow({
           {valuesError}
         </Text>
       ) : null}
-      <Pressable
-        disabled={editing && weightError}
-        onPress={() => {
-          // Uma troca de alimento muda os valores: os campos partem do estado atual.
-          if (!editing) setDrafts(draftsFrom(item));
-          setEditing((e) => !e);
-        }}
-        accessibilityRole="button"
-        accessibilityLabel={editing ? 'Concluir edição' : `Editar ${item.name || 'item'}`}
-        style={styles.editBtn}
-        hitSlop={8}
-      >
-        <Text style={styles.editLabel}>{editing ? 'Concluir' : 'Editar'}</Text>
-      </Pressable>
-      {staleValues ? (
-        <Text style={styles.staleValues} accessibilityRole="alert">
-          {`Os valores ainda são de "${item.valuesFrom}". Confira${
-            alternatives.length ? ' ou toque numa opção abaixo' : ''
-          }.`}
-        </Text>
-      ) : null}
-      {alternatives.length > 0 ? (
-        <View style={styles.alternatives}>
-          <Text style={styles.altLabel}>
-            {item.confidence < CHECK_FOOD_BELOW
-              ? 'Qual alimento aparece na foto?'
-              : 'É outro alimento?'}
-          </Text>
-          <View style={styles.altChips}>
-            {alternatives.map((alt, index) => (
-              <Pressable
-                key={`${alt.name}-${index}`}
-                onPress={() => onChooseAlternative?.(item.id, index)}
-                accessibilityRole="button"
-                accessibilityLabel={`Trocar para ${alt.name}`}
-                style={styles.altChip}
-                hitSlop={4}
-              >
-                <Text style={styles.altChipText}>{alt.name}</Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-      ) : null}
-      <ConfidenceBadge confidence={item.confidence} />
+      <View style={styles.footerRow}>
+        <Pressable
+          disabled={editing && weightError}
+          onPress={() => {
+            // Uma troca de alimento muda os valores: os campos partem do estado atual.
+            if (!editing) setDrafts(draftsFrom(item));
+            setEditing((e) => !e);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={editing ? 'Concluir edição' : `Editar ${item.name || 'item'}`}
+          style={styles.editBtn}
+          hitSlop={8}
+        >
+          <Text style={styles.editLabel}>{editing ? 'Concluir' : 'Editar'}</Text>
+        </Pressable>
+        {item.confidence < HIGH_CONFIDENCE ? <ConfidenceBadge confidence={item.confidence} /> : null}
+      </View>
+      {askFoodFirst ? null : alternativesBlock}
       {item.uncertain && alternatives.length === 0 ? (
         <Text style={styles.uncertain} accessibilityRole="text">
           Estimativa incerta — confira os valores
@@ -250,7 +261,10 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
     gap: 10,
   },
-  headerRow: { flexDirection: 'row', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10 },
+  // Sem quebra: o ✕ fica sempre no canto e o nome quebra em linhas.
+  headerRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  removeBtn: { flexShrink: 0 },
+  footerRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
   nameInput: {
     flex: 1,
     fontSize: typography.fontSize.md,
@@ -276,8 +290,8 @@ const styles = StyleSheet.create({
     fontSize: typography.fontSize.base,
     color: colors.brandText,
   },
-  uncertain: { fontSize: typography.fontSize.xs, color: colors.warning },
-  staleValues: { fontSize: typography.fontSize.sm, color: colors.warning },
+  uncertain: { fontSize: typography.fontSize.xs, color: colors.warningText },
+  staleValues: { fontSize: typography.fontSize.sm, color: colors.warningText },
   alternatives: { gap: spacing.xs },
   altLabel: {
     fontSize: typography.fontSize.sm,
@@ -299,7 +313,7 @@ const styles = StyleSheet.create({
     fontFamily: typography.fontFamily.semiBold,
     color: colors.brandAnchor,
   },
-  readInfo: { flexGrow: 1, flexBasis: '65%', minWidth: 0 },
+  readInfo: { flex: 1, minWidth: 0 },
   readWeight: {
     fontSize: typography.fontSize.sm,
     color: colors.brandTextMuted,
@@ -313,12 +327,12 @@ const styles = StyleSheet.create({
   },
   readMacros: { fontSize: typography.fontSize.xs, color: colors.brandText, marginTop: 4 },
   readKcal: {
+    flexShrink: 0,
     fontSize: typography.fontSize.md,
     fontFamily: typography.fontFamily.bold,
     color: colors.brandPrimary,
   },
   editBtn: {
-    alignSelf: 'flex-start',
     paddingVertical: spacing.xs,
     paddingHorizontal: spacing.md,
     borderRadius: radius.pill,

@@ -1,6 +1,6 @@
 import React from 'react';
 import { render, fireEvent } from '@testing-library/react-native';
-import { PortionAdjuster, PORTION_FRACTIONS } from './PortionAdjuster';
+import { PortionAdjuster, PORTION_CAPTION, PORTION_FRACTIONS } from './PortionAdjuster';
 
 const colher = { label: 'colher de servir', grams: 45 };
 
@@ -117,23 +117,23 @@ describe('PortionAdjuster', () => {
     expect(onChangeWeight).not.toHaveBeenCalled();
   });
 
-  it('sem medida caseira mostra os 6 atalhos relativos ao peso da análise', () => {
-    expect(PORTION_FRACTIONS).toEqual([0.5, 0.75, 1, 1.25, 1.5, 2]);
+  it('sem medida caseira mostra os 4 atalhos relativos ao peso da análise', () => {
+    expect(PORTION_FRACTIONS).toEqual([0.5, 1, 1.5, 2]);
     const onChangeWeight = jest.fn();
     const { getByText, getAllByRole, getByRole } = render(
       <PortionAdjuster weightGrams={200} baseWeightGrams={200} onChangeWeight={onChangeWeight} />,
     );
-    expect(getAllByRole('button')).toHaveLength(6);
-    fireEvent.press(getByText('¾'));
-    expect(onChangeWeight).toHaveBeenCalledWith(150);
-    expect(getByRole('button', { name: /^porção inteira/, selected: true })).toBeTruthy();
+    expect(getAllByRole('button')).toHaveLength(4);
+    fireEvent.press(getByText('1½'));
+    expect(onChangeWeight).toHaveBeenCalledWith(300);
+    expect(getByRole('button', { name: /^toda a estimativa/, selected: true })).toBeTruthy();
   });
 
   it('atalho segue o peso da análise, não o peso atual, e marca o selecionado', () => {
     const { getByRole } = render(
-      <PortionAdjuster weightGrams={150} baseWeightGrams={200} onChangeWeight={() => {}} />,
+      <PortionAdjuster weightGrams={100} baseWeightGrams={200} onChangeWeight={() => {}} />,
     );
-    expect(getByRole('button', { name: /^três quartos da porção/, selected: true })).toBeTruthy();
+    expect(getByRole('button', { name: /^metade da estimativa/, selected: true })).toBeTruthy();
   });
 
   it('sem peso da análise não mostra atalhos de fração', () => {
@@ -142,7 +142,7 @@ describe('PortionAdjuster', () => {
     );
     expect(queryAllByRole('button')).toHaveLength(0);
     expect(queryByText('½')).toBeNull();
-    expect(queryByText('Porção:')).toBeNull();
+    expect(queryByText(PORTION_CAPTION)).toBeNull();
   });
 
   it('sem peso da análise mas com medida caseira o passo continua funcionando', () => {
@@ -159,11 +159,12 @@ describe('PortionAdjuster', () => {
     expect(onChangeWeight).toHaveBeenCalledWith(112.5);
   });
 
-  it('mostra a legenda "Porção:" acima dos atalhos', () => {
+  it('mostra a legenda que diz que "1" é a estimativa', () => {
     const { getByText } = render(
       <PortionAdjuster weightGrams={200} baseWeightGrams={200} onChangeWeight={() => {}} />,
     );
-    expect(getByText('Porção:')).toBeTruthy();
+    expect(PORTION_CAPTION).toBe('Quanto você comeu da estimativa?');
+    expect(getByText(PORTION_CAPTION)).toBeTruthy();
   });
 
   it('rótulos de acessibilidade dos atalhos usam palavras', () => {
@@ -171,12 +172,10 @@ describe('PortionAdjuster', () => {
       <PortionAdjuster weightGrams={200} baseWeightGrams={200} onChangeWeight={() => {}} />,
     );
     for (const [l, g] of [
-      ['metade da porção', '100'],
-      ['três quartos da porção', '150'],
-      ['porção inteira', '200'],
-      ['uma porção e um quarto', '250'],
-      ['uma porção e meia', '300'],
-      ['o dobro da porção', '400'],
+      ['metade da estimativa', '100'],
+      ['toda a estimativa', '200'],
+      ['uma vez e meia a estimativa', '300'],
+      ['o dobro da estimativa', '400'],
     ]) {
       expect(getByLabelText(`${l}, ${g} gramas`)).toBeTruthy();
     }

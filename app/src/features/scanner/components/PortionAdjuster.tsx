@@ -4,13 +4,14 @@ import { colors, typography, spacing, radius } from '@theme';
 import { isValidScanWeight, roundScanAmount } from '@shared/utils/scan-portion';
 
 /** Atalhos relativos ao peso da análise (`baseWeightGrams`). */
-export const PORTION_FRACTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+export const PORTION_FRACTIONS = [0.5, 1, 1.5, 2];
+
+/** Legenda dos atalhos: diz que "1" é a quantidade estimada. */
+export const PORTION_CAPTION = 'Quanto você comeu da estimativa?';
 
 const FRACTION_LABELS: Record<number, string> = {
   0.5: '½',
-  0.75: '¾',
   1: '1',
-  1.25: '1¼',
   1.5: '1½',
   2: '2',
 };
@@ -23,12 +24,10 @@ interface Props {
 }
 
 const FRACTION_A11Y: Record<number, string> = {
-  0.5: 'metade da porção',
-  0.75: 'três quartos da porção',
-  1: 'porção inteira',
-  1.25: 'uma porção e um quarto',
-  1.5: 'uma porção e meia',
-  2: 'o dobro da porção',
+  0.5: 'metade da estimativa',
+  1: 'toda a estimativa',
+  1.5: 'uma vez e meia a estimativa',
+  2: 'o dobro da estimativa',
 };
 
 /** Número no formato pt-BR (vírgula decimal), mesmo arredondamento dos toques. */
@@ -141,7 +140,7 @@ export function PortionAdjuster({
   return (
     <View style={styles.chipsGroup}>
       <Text style={styles.caption} accessibilityRole="text">
-        Porção:
+        {PORTION_CAPTION}
       </Text>
       <View style={styles.chips}>
         {PORTION_FRACTIONS.map((fraction) => {
@@ -155,7 +154,7 @@ export function PortionAdjuster({
               onPress={() => onChangeWeight(target)}
               disabled={disabled}
               accessibilityRole="button"
-              accessibilityLabel={`${FRACTION_A11Y[fraction] ?? `${text} da porção`}, ${formatNumber(target)} gramas`}
+              accessibilityLabel={`${FRACTION_A11Y[fraction] ?? `${text} da estimativa`}, ${formatNumber(target)} gramas`}
               accessibilityState={{ selected, disabled }}
               style={[styles.chip, selected && styles.chipSelected, disabled && styles.disabled]}
               hitSlop={4}
