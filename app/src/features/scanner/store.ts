@@ -28,6 +28,8 @@ interface ScannerState {
   analysisErrorAction: 'retry' | 'retake' | null;
 
   analyze: (image: string, options?: { guest?: boolean }) => Promise<void>;
+  /** Análise recuperada (operação pendente): mesmo tratamento de uma análise nova. */
+  loadAnalysis: (items: ScanItem[]) => void;
   updateItem: (id: string, patch: Partial<ScanItem>) => void;
   /** 05/11: troca o item pela alternativa `index` (e guarda o atual para desfazer). */
   chooseAlternative: (id: string, index: number) => void;
@@ -53,6 +55,14 @@ const initialState: Pick<
 
 const VALUE_KEYS = ['calories', 'protein', 'carbs', 'fat', 'fiber'] as const;
 
+/** Limites que o servidor aceita em aiEstimate; fora deles o salvamento inteiro seria rejeitado. */
+function originalEstimate(item: ScanItem): ScanItem['aiEstimate'] {
+  const { weightGrams: w, calories: c } = item;
+  if (typeof w !== 'number' || !Number.isFinite(w) || w < 0.1 || w > 100000) return null;
+  if (typeof c !== 'number' || !Number.isFinite(c) || c < 0 || c > 100000) return null;
+  return { weightGrams: w, calories: c };
+}
+
 /** Item recém-analisado: guarda o peso-base das alternativas e o dono dos valores. */
 function fromAnalysis(item: ScanItem): ScanItem {
   return {
@@ -61,6 +71,7 @@ function fromAnalysis(item: ScanItem): ScanItem {
     baseWeightGrams: item.weightGrams ?? null,
     valuesFrom: item.name.trim(),
     fromScan: true,
+    aiEstimate: originalEstimate(item),
   };
 }
 
@@ -129,6 +140,15 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
       });
     }
   },
+
+  loadAnalysis: (items) =>
+    set({
+      items: items.map(fromAnalysis),
+      invalidWeightIds: [],
+      isAnalyzing: false,
+      error: null,
+      analysisErrorAction: null,
+    }),
 
   updateItem: (id, patch) =>
     set((s) => {
@@ -271,6 +291,7 @@ export const useScannerStore = create<ScannerState>((set, get) => ({
                 ...(i.weightGrams != null ? { weightGrams: i.weightGrams } : {}),
                 // C6: revisão do usuário resolve a dúvida (como no PATCH do diário).
                 ...(i.fromScan && !i.reviewed ? { scan: scanDoubt(i) } : {}),
+                ...(i.aiEstimate ? { aiEstimate: i.aiEstimate } : {}),
               },
               owner,
             )

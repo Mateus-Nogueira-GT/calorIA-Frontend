@@ -12,6 +12,15 @@ export const mealScanSchema = z.object({
   alternatives: z.array(z.string().trim().min(1).max(60)).max(2),
 })
 
+/**
+ * Estimativa original do scanner (peso e kcal antes da revisão do usuário), para
+ * medir quanto a porção é corrigida. Opcional: builds antigos do app não enviam.
+ */
+export const aiEstimateSchema = z.object({
+  weightGrams: z.number().finite().min(0.1).max(100000),
+  calories: z.number().finite().min(0).max(100000),
+})
+
 export const mealSchema = z.object({
   id: z.string().uuid(),
   name: z.string(),
@@ -88,6 +97,9 @@ export const addMealBodySchema = z.object({
   mealType: appMealTypeSchema.optional().default('other'),
   /** 05/11 (S3): veio do scanner — guarda a dúvida para o coach. */
   scan: mealScanSchema.optional(),
+  /** Peso e kcal que a IA estimou, antes da revisão (medição do scanner). */
+  // .catch: telemetria nunca bloqueia o registro — estimativa inválida é descartada.
+  aiEstimate: aiEstimateSchema.optional().catch(undefined),
 })
 
 /**
@@ -96,8 +108,9 @@ export const addMealBodySchema = z.object({
  * refeição do grupo escolhido.
  */
 export const updateMealBodySchema = addMealBodySchema
-  // Editar é revisar: o item é trocado e a dúvida do scanner some.
-  .omit({ date: true, scan: true })
+  // Editar é revisar: o item é trocado e a dúvida do scanner some. A estimativa
+  // original da IA não vem do cliente: o serviço a preserva do item anterior.
+  .omit({ date: true, scan: true, aiEstimate: true })
   .extend({ mealType: appMealTypeSchema })
 
 export const mealParamsSchema = z.object({

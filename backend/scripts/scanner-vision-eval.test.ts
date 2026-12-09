@@ -4,8 +4,18 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import OpenAI from 'openai'
+import type { ChatCompletionCreateParamsNonStreaming } from 'openai/resources/chat/completions'
 import { describe, expect, it } from 'vitest'
-import { evaluatePhotos, loadPhotos, score, summarizeResults } from './scanner-vision-eval.js'
+import {
+  detailVariant,
+  evaluatePhotos,
+  loadPhotos,
+  manifestSchema,
+  parseGroup,
+  parseVariants,
+  score,
+  summarizeResults,
+} from './scanner-vision-eval.js'
 
 const photo = {
   id: 'pf',
@@ -26,6 +36,7 @@ const food = {
   confidence: 0.9,
   alternatives: [],
 }
+const lowHigh = [detailVariant('low'), detailVariant('high')]
 const completion = (items: unknown[], isFood = true) => ({
   model: 'provider-model',
   provider: 'test',
@@ -36,25 +47,31 @@ const completion = (items: unknown[], isFood = true) => ({
 describe('avaliação do scanner', () => {
   it('envia a mesma foto e contrato com detalhe diferente e mede a recuperação adaptativa', async () => {
     const requests: unknown[] = []
-    const results = await evaluatePhotos([photo], async (params) => {
-      requests.push(params)
-      const userMessage = params.messages.find(({ role }) => role === 'user')
-      const parts = userMessage?.content
-      if (!Array.isArray(parts)) throw new Error('Mensagem sem imagem')
-      const part = parts.find((value) => value.type === 'image_url')
-      if (!part || part.type !== 'image_url') throw new Error('Imagem ausente')
-      return part.image_url.detail === 'low' ? completion([], false) : completion([food])
-    })
+    const results = await evaluatePhotos(
+      [photo],
+      async (params) => {
+        requests.push(params)
+        const userMessage = params.messages.find(({ role }) => role === 'user')
+        const parts = userMessage?.content
+        if (!Array.isArray(parts)) throw new Error('Mensagem sem imagem')
+        const part = parts.find((value) => value.type === 'image_url')
+        if (!part || part.type !== 'image_url') throw new Error('Imagem ausente')
+        return part.image_url.detail === 'low' ? completion([], false) : completion([food])
+      },
+      lowHigh,
+    )
 
     expect(requests).toHaveLength(2)
     const [low, high] = requests.map((request) => JSON.stringify(request))
     expect(low).toContain(photo.image)
     expect(high).toBe(low.replace('"detail":"low"', '"detail":"high"'))
-    expect(results[0].low.score).toMatchObject({ falseRejection: true, omissions: 1 })
-    expect(results[0].high.score).toMatchObject({ matches: 1, weightErrors: [20] })
+    expect(results[0].attempts.low.score).toMatchObject({ falseRejection: true, omissions: 1 })
+    expect(results[0].attempts.high.score).toMatchObject({ matches: 1, weightErrors: [20] })
     expect(results[0].adaptiveSimulation).toMatchObject({ calls: 2, tokens: 240, costUsd: 0.002 })
     expect(summarizeResults(results)).toMatchObject({
-      holdout: { high: { precision: 1, recall: 1, weightMeanAbsoluteErrorGrams: 20 } },
+      holdout: {
+        variants: { high: { precision: 1, recall: 1, weightMeanAbsoluteErrorGrams: 20 } },
+      },
     })
     expect(JSON.stringify(results)).not.toContain(photo.image)
   })
@@ -95,12 +112,14 @@ describe('avaliação do scanner', () => {
         baseURL: `http://127.0.0.1:${address.port}/api/v1`,
         maxRetries: 0,
       })
-      const [result] = await evaluatePhotos([photo], (params) =>
-        client.beta.chat.completions.parse(params),
+      const [result] = await evaluatePhotos(
+        [photo],
+        (params) => client.beta.chat.completions.parse(params),
+        lowHigh,
       )
-      expect(result.low.outcome).toBe('not_food')
-      expect(result.high.score.matches).toBe(1)
-      expect(result.high).toMatchObject({ provider: 'test', tokens: 120, costUsd: 0.001 })
+      expect(result.attempts.low.outcome).toBe('not_food')
+      expect(result.attempts.high.score.matches).toBe(1)
+      expect(result.attempts.high).toMatchObject({ provider: 'test', tokens: 120, costUsd: 0.001 })
     } finally {
       server.close()
       server.closeAllConnections()
@@ -151,11 +170,15 @@ describe('avaliação do scanner', () => {
       alternatives: [{ name: 'Lentilha', calories: 90, protein: 5, carbs: 16, fat: 1, fiber: 3 }],
     }
     let calls = 0
-    const [result] = await evaluatePhotos([photo], async () => {
-      calls++
-      return calls === 1 ? completion([uncertain]) : completion([{ ...food, weightGrams: 0 }])
-    })
-    expect(result.high.score).toMatchObject({
+    const [result] = await evaluatePhotos(
+      [photo],
+      async () => {
+        calls++
+        return calls === 1 ? completion([uncertain]) : completion([{ ...food, weightGrams: 0 }])
+      },
+      lowHigh,
+    )
+    expect(result.attempts.high.score).toMatchObject({
       technicalError: true,
       omissions: 0,
       falseRejection: false,
@@ -173,11 +196,144 @@ describe('avaliação do scanner', () => {
       const manifest = join(dir, 'manifest.json')
       const { image: _, ...entry } = photo
       await writeFile(manifest, JSON.stringify([entry]))
-      await expect(loadPhotos(manifest, 1)).rejects.toThrow('limite explícito')
+      await expect(loadPhotos(manifest, 1, 2)).rejects.toThrow('limite explícito')
       await writeFile(join(dir, entry.file), 'a')
-      await expect(loadPhotos(manifest, 2)).resolves.toEqual([photo])
+      await expect(loadPhotos(manifest, 2, 2)).resolves.toEqual([photo])
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+
+  it('loadPhotos filtra por grupo ANTES do limite de chamadas', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'scanner-eval-'))
+    try {
+      const manifest = join(dir, 'manifest.json')
+      const { image: _, ...entry } = photo
+      const dev = { ...entry, id: 'dev', file: 'dev.jpg', group: 'development' }
+      await writeFile(manifest, JSON.stringify([entry, dev, { ...dev, id: 'dev2' }]))
+      await writeFile(join(dir, 'fixture.jpg'), 'a')
+      await writeFile(join(dir, 'dev.jpg'), 'a')
+      // 3 casos x 1 variante > 1, mas só 1 holdout cabe no limite.
+      await expect(loadPhotos(manifest, 1, 1)).rejects.toThrow('limite explícito')
+      const holdout = await loadPhotos(manifest, 1, 1, 'holdout')
+      expect(holdout.map(({ id }) => id)).toEqual(['pf'])
+      const development = await loadPhotos(manifest, 2, 1, 'development')
+      expect(development.map(({ id }) => id)).toEqual(['dev', 'dev2'])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('parseGroup: ausente = todos; desconhecido lança', () => {
+    expect(parseGroup(undefined)).toBeUndefined()
+    expect(parseGroup('')).toBeUndefined()
+    expect(parseGroup('development')).toBe('development')
+    expect(parseGroup('holdout')).toBe('holdout')
+    expect(() => parseGroup('dev')).toThrow()
+  })
+
+  it('score calcula erro percentual de peso e kcal', () => {
+    const predicted = {
+      ...food,
+      id: '1',
+      uncertain: false,
+      name: 'Arroz',
+      weightGrams: 150,
+      calories: 360,
+    }
+    const result = score([{ names: ['Arroz'], weightGrams: 200, calories: 300 }], {
+      items: [predicted],
+      outcome: 'food',
+    })
+    expect(result.weightPercentErrors).toEqual([25])
+    expect(result.caloriesPercentErrors).toEqual([20])
+    const unlabeled = score([{ names: ['Arroz'] }], { items: [predicted], outcome: 'food' })
+    expect(unlabeled.weightPercentErrors).toEqual([])
+    expect(unlabeled.caloriesPercentErrors).toEqual([])
+  })
+
+  it('manifesto sem calories continua válido', () => {
+    const base = { id: 'a', file: 'a.jpg', group: 'development', category: 'x' }
+    expect(
+      manifestSchema.safeParse([{ ...base, expected: [{ names: ['Arroz'], weightGrams: 10 }] }])
+        .success,
+    ).toBe(true)
+    expect(
+      manifestSchema.safeParse([{ ...base, expected: [{ names: ['Arroz'], calories: 100 }] }])
+        .success,
+    ).toBe(true)
+    expect(
+      manifestSchema.safeParse([{ ...base, expected: [{ names: ['Arroz'], calories: 0 }] }])
+        .success,
+    ).toBe(false)
+  })
+
+  it('relatório: predicted inclui calories', async () => {
+    const [result] = await evaluatePhotos([photo], async () => completion([food]), [
+      detailVariant('high'),
+    ])
+    expect(result.attempts.high.predicted).toEqual([
+      { name: food.name.trim(), weightGrams: 80, calories: 90 },
+    ])
+  })
+
+  it('evaluatePhotos com uma variante faz 1 chamada por foto', async () => {
+    let calls = 0
+    const results = await evaluatePhotos(
+      [photo, { ...photo, id: 'p2' }],
+      async () => {
+        calls++
+        return completion([food])
+      },
+      [detailVariant('high')],
+    )
+    expect(calls).toBe(2)
+    expect(Object.keys(results[0].attempts)).toEqual(['high'])
+    expect(summarizeResults(results).holdout.variants.high.photos).toBe(2)
+  })
+
+  it('adaptiveSimulation ausente quando as variantes não são low e high', async () => {
+    const results = await evaluatePhotos([photo], async () => completion([food]), [
+      detailVariant('high'),
+    ])
+    expect(results[0]).not.toHaveProperty('adaptiveSimulation')
+    expect(summarizeResults(results).holdout).not.toHaveProperty('adaptiveSimulation')
+  })
+
+  it('variantes rodam em ordem rotativa e nomes duplicados são recusados', async () => {
+    const order: string[] = []
+    const mk = (name: string) => ({
+      name,
+      apply: (params: ChatCompletionCreateParamsNonStreaming) => {
+        order.push(name)
+        return params
+      },
+    })
+    await evaluatePhotos([photo, { ...photo, id: 'p2' }], async () => completion([food]), [
+      mk('a'),
+      mk('b'),
+    ])
+    expect(order).toEqual(['a', 'b', 'b', 'a'])
+    await expect(
+      evaluatePhotos([photo], async () => completion([food]), [mk('a'), mk('a')]),
+    ).rejects.toThrow()
+  })
+})
+
+describe('parseVariants', () => {
+  it('padrão low,high para ausente ou vazio', () => {
+    expect(parseVariants().map(({ name }) => name)).toEqual(['low', 'high'])
+    expect(parseVariants(undefined).map(({ name }) => name)).toEqual(['low', 'high'])
+    expect(parseVariants('').map(({ name }) => name)).toEqual(['low', 'high'])
+  })
+  it('apara espaços', () => {
+    expect(parseVariants(' high , low ').map(({ name }) => name)).toEqual(['high', 'low'])
+  })
+  it('vírgula final (nome vazio) lança', () => {
+    expect(() => parseVariants('high,')).toThrow()
+  })
+  it('duplicadas e desconhecidas lançam', () => {
+    expect(() => parseVariants('low,low')).toThrow()
+    expect(() => parseVariants('medium')).toThrow()
   })
 })

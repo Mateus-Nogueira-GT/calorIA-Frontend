@@ -57,7 +57,7 @@ export function PendingOperations(): React.JSX.Element | null {
         const result = operation.result as
           { items?: ScanItem[]; conversation_id?: string } | undefined;
         if (request.type === 'photo' && Array.isArray(result?.items)) {
-          useScannerStore.setState({ items: result.items, isAnalyzing: false, error: null });
+          useScannerStore.getState().loadAnalysis(result.items);
           await finishRequest(request, userId);
           if (generation !== useAuthStore.getState().sessionGeneration) return;
           setPending((old) => old.filter((r) => r.key !== request.key));

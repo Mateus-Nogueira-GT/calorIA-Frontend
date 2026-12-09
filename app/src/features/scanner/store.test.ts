@@ -337,12 +337,11 @@ describe('porções do scanner até a escrita no diário', () => {
   it('item com valores impossíveis bloqueia a confirmação com mensagem clara, sem chamar o servidor', async () => {
     foodLogService.addMeal.mockClear();
     useScannerStore.setState({ items: [{ ...item('rice'), calories: 12000 }] });
-    await expect(useScannerStore.getState().confirm()).rejects.toThrow('SCAN_CONFIRM_INVALID_VALUES');
-    expect(foodLogService.addMeal).not.toHaveBeenCalled();
-    expect(showAlert).toHaveBeenCalledWith(
-      'Confira os valores',
-      expect.stringContaining('Arroz'),
+    await expect(useScannerStore.getState().confirm()).rejects.toThrow(
+      'SCAN_CONFIRM_INVALID_VALUES',
     );
+    expect(foodLogService.addMeal).not.toHaveBeenCalled();
+    expect(showAlert).toHaveBeenCalledWith('Confira os valores', expect.stringContaining('Arroz'));
   });
 });
 
@@ -434,10 +433,7 @@ describe('dúvida de alimento na revisão (05/11, S2/S3)', () => {
       weightGrams: 180,
       valuesFrom: 'Salmão grelhado',
     });
-    expect(current().alternatives?.map((a) => a.name)).toEqual([
-      'Carne suína grelhada',
-      'Truta',
-    ]);
+    expect(current().alternatives?.map((a) => a.name)).toEqual(['Carne suína grelhada', 'Truta']);
     useScannerStore.getState().chooseAlternative('p1', 0);
     expect(current()).toMatchObject({ name: 'Carne suína grelhada', calories: 420 });
   });
@@ -492,5 +488,97 @@ describe('dúvida de alimento na revisão (05/11, S2/S3)', () => {
     useScannerStore.getState().updateItem('p1', { protein: 40 });
     await useScannerStore.getState().confirm();
     expect(foodLogService.addMeal.mock.calls[1][0]).not.toHaveProperty('scan');
+  });
+});
+
+describe('estimativa original da IA (medição de correção de porção)', () => {
+  const analyzeWith = async (items: unknown[]) => {
+    scannerService.analyzePhoto.mockResolvedValue({
+      items,
+      acknowledge: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    });
+    await useScannerStore.getState().analyze('data:image/jpeg;base64,AAA');
+  };
+  const sent = () => foodLogService.addMeal.mock.calls.map((c: unknown[]) => c[0]);
+
+  beforeEach(() => {
+    useScannerStore.getState().reset();
+    jest.clearAllMocks();
+    foodLogService.addMeal.mockResolvedValue({ id: 'saved' });
+  });
+
+  it('loadAnalysis (análise recuperada) passa por fromAnalysis e limpa o estado', async () => {
+    useScannerStore.setState({
+      isAnalyzing: true,
+      error: 'x',
+      analysisErrorAction: 'retry',
+      invalidWeightIds: ['z'],
+    });
+    useScannerStore.getState().loadAnalysis([{ ...item('a'), weightGrams: 200, calories: 300 }]);
+    const [loaded] = useScannerStore.getState().items;
+    expect(loaded).toMatchObject({
+      fromScan: true,
+      baseWeightGrams: 200,
+      aiEstimate: { weightGrams: 200, calories: 300 },
+      alternatives: [],
+    });
+    expect(useScannerStore.getState()).toMatchObject({
+      isAnalyzing: false,
+      error: null,
+      analysisErrorAction: null,
+      invalidWeightIds: [],
+    });
+    await useScannerStore.getState().confirm();
+    expect(sent()[0]).toMatchObject({ aiEstimate: { weightGrams: 200, calories: 300 } });
+  });
+
+  it('confirmar envia aiEstimate com peso e kcal da análise mesmo após editar peso e kcal', async () => {
+    await analyzeWith([{ ...item('a'), weightGrams: 200, calories: 300 }]);
+    useScannerStore.getState().updateItem('a', { weightGrams: 300 });
+    useScannerStore.getState().updateItem('a', { calories: 500 });
+    await useScannerStore.getState().confirm();
+    expect(sent()[0]).toMatchObject({ aiEstimate: { weightGrams: 200, calories: 300 } });
+    expect(sent()[0]).not.toHaveProperty('scan');
+  });
+
+  it('alternativa escolhida mantém aiEstimate da análise', async () => {
+    await analyzeWith([
+      {
+        ...item('a'),
+        weightGrams: 180,
+        calories: 420,
+        alternatives: [{ name: 'Salmão', calories: 376, protein: 40, carbs: 0, fat: 24 }],
+      },
+    ]);
+    useScannerStore.getState().chooseAlternative('a', 0);
+    await useScannerStore.getState().confirm();
+    expect(sent()[0]).toMatchObject({ aiEstimate: { weightGrams: 180, calories: 420 } });
+  });
+
+  it('item manual não envia aiEstimate', async () => {
+    useScannerStore.getState().addManualItem();
+    const manual = useScannerStore.getState().items[0];
+    useScannerStore.getState().updateItem(manual.id, { name: 'Água', calories: 0 });
+    await useScannerStore.getState().confirm();
+    expect(sent()[0]).not.toHaveProperty('aiEstimate');
+  });
+
+  it('resultado legado sem weightGrams não envia aiEstimate', async () => {
+    await analyzeWith([item('a')]);
+    await useScannerStore.getState().confirm();
+    expect(sent()[0]).not.toHaveProperty('aiEstimate');
+  });
+
+  it('estimativa fora dos limites do servidor não é enviada', async () => {
+    await analyzeWith([
+      { ...item('a'), weightGrams: 200, calories: 150000 },
+      { ...item('b'), weightGrams: 200000, calories: 300 },
+    ]);
+    // A confirmação já bloqueia valores impossíveis; o usuário os corrige e o salvamento segue.
+    useScannerStore.getState().updateItem('a', { calories: 300 });
+    useScannerStore.getState().updateItem('b', { weightGrams: 200 });
+    await useScannerStore.getState().confirm();
+    expect(foodLogService.addMeal).toHaveBeenCalledTimes(2);
+    sent().forEach((p: object) => expect(p).not.toHaveProperty('aiEstimate'));
   });
 });

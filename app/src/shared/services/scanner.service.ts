@@ -27,6 +27,8 @@ export interface ScanItem {
   fromScan?: boolean;
   /** C6: o usuário escolheu uma alternativa ou editou um valor; a dúvida está resolvida. */
   reviewed?: boolean;
+  /** Estimativa original da IA (peso e kcal), gravada só na análise; mede a correção do usuário. */
+  aiEstimate?: { weightGrams: number; calories: number } | null;
 }
 
 export interface ScanAlternative {
