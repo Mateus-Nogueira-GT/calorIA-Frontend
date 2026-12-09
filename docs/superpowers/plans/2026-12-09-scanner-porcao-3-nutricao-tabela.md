@@ -15,7 +15,7 @@
 ## Global Constraints
 
 - A semente de hoje (`009_seed_foods.sql`) tem 35 linhas, sem fibra nem medida caseira, e não se sabe se foi aplicada em produção. Este plano não depende dela.
-- Valores por 100 g: TACO, 4ª ed. revisada e ampliada (NEPA/UNICAMP, 2011), com o número do alimento em `external_id`. Medida caseira: Pinheiro et al., *Tabela para Avaliação de Consumo Alimentar em Medidas Caseiras*, 5ª ed. Nada vem de memória nem do modelo. Item sem correspondente na fonte fica fora.
+- Valores por 100 g: TACO, 4ª ed. revisada e ampliada (NEPA/UNICAMP, 2011), com o número do alimento em `external_id`. Medida caseira: IBGE, *Pesquisa de Orçamentos Familiares 2008–2009: Tabela de Medidas Referidas para os Alimentos Consumidos no Brasil* (2011), com o código do alimento no IBGE citado no comentário da linha. A fonte é pública; o livro de Pinheiro et al. não está disponível de forma aberta. Nada vem de memória nem do modelo. Item sem correspondente na TACO fica fora; item sem medida inequívoca no IBGE fica com `serving_label` nulo.
 - As colunas `serving_label` e `serving_size_g` (de `002_foods.sql`) guardam a medida caseira. Só valem com `serving_label` não nulo.
 - Migração manual `037`. Sem `foods.scanner_key`, ou sem nenhuma linha com chave, o scanner funciona exatamente como no Plano 2.
 - A chave de cache inclui uma impressão da referência (hash de chaves e valores). Editar a tabela invalida o cache.
@@ -119,6 +119,7 @@
 - Create: `docs/qa/scanner-porcao/resultado-plano-3.md`
 - Modify: `docs/operacao-ia.md`
 
-- [ ] **Step 1: Rodar o avaliador** com a configuração vencedora do Plano 2, com e sem a migração `037` (duas rodadas, chamadas `fotos × 1`). Registre o erro percentual de kcal e de peso, as omissões e a fração de itens com `nutritionSource: 'table'`.
+- [ ] **Step 0: Referência no avaliador.** O avaliador roda com `fakeFastify([])`, sem linhas de banco, então nunca acharia a tabela. Faça `runAttempt` aceitar as linhas de `foods` (lidas de um JSON exportado da tabela, caminho em `SCANNER_EVAL_REFERENCE`) e devolvê-las nas consultas de `loadReferenceFoods`; sem a variável, comporta-se como hoje. Teste: `com SCANNER_EVAL_REFERENCE o item com chave usa a tabela`.
+- [ ] **Step 1: Rodar o avaliador** com a configuração vencedora do Plano 2, com e sem `SCANNER_EVAL_REFERENCE` (duas rodadas, chamadas `fotos × 1`). Registre o erro percentual de kcal e de peso, as omissões e a fração de itens com `nutritionSource: 'table'`.
 - [ ] **Step 2: Documentar em `operacao-ia.md`**: ordem de aplicação da `037`, o que acontece sem ela, como incluir um alimento (fonte e `external_id` obrigatórios) e o fato de que o cache se renova sozinho pelo `fingerprint`.
 - [ ] **Step 3: Commit** — `docs(scanner): resultado e operação da tabela de referência`

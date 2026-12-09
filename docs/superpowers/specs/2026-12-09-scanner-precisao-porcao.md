@@ -40,7 +40,7 @@ Reduzir o erro de peso e de calorias por item, medido em um conjunto de pratos p
 
 ### 3. Nutrição pela tabela
 
-1. Uma tabela de referência de alimentos preparados comuns, com valores por 100 g transcritos da TACO (4ª ed., NEPA/UNICAMP) e medida caseira transcrita de fonte publicada, é carregada da tabela `foods`.
+1. Uma tabela de referência de alimentos preparados comuns, com valores por 100 g transcritos da TACO (4ª ed., NEPA/UNICAMP) e medida caseira transcrita da Tabela de Medidas Referidas do IBGE (POF 2008–2009), é carregada da tabela `foods`.
 2. O modelo escolhe, por item, uma chave da tabela (`referenceKey`) quando alimento e preparo batem, ou `null`. Com chave, calorias, macros e fibra saem da tabela × peso. Sem chave, ficam os valores do modelo.
 3. A resposta ganha os campos opcionais `nutritionSource` (`table` | `ai`) e `householdMeasure` (`{ label, grams }`). Builds antigos ignoram esses campos.
 4. Sem a migração de dados aplicada, o scanner funciona como no item 2.
