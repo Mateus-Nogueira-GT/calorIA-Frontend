@@ -22,6 +22,15 @@ export const envSchema = z
       .url()
       .refine((value) => new URL(value).protocol === 'https:', 'Invite URL must use HTTPS')
       .default('https://calor-ia-frontend.vercel.app/convite'),
+    REFERRALS_ENABLED: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((v) => v === 'true'),
+    REFERRAL_PUBLIC_URL: z
+      .string()
+      .url()
+      .refine((value) => new URL(value).protocol === 'https:', 'Referral URL must use HTTPS')
+      .default('https://app.caloriaoficial.com.br/convite'),
 
     // Assinatura paga pelo Asaas (spec 2026-11-09). Desligada até aplicar a
     // migração 026 e cadastrar os planos.
