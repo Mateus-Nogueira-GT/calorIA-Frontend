@@ -705,6 +705,8 @@ describe('ProfileSetupScreen', () => {
   describe('cupom de indicação no fim do cadastro', () => {
     const NO_LINK = 'Tem um cupom de indicação? Se tiver, me manda aqui.';
     const SUFFIX = ' Me manda outro cupom ou toque em "Seguir sem cupom".';
+    const INVALID_COUPON =
+      'Esse cupom não parece certo. Me manda os 6 caracteres do cupom ou toque em "Seguir sem cupom".';
     const renderScreen = () =>
       render(<ProfileSetupScreen navigation={{} as never} route={{} as never} />);
     const enable = () => mockReferralConfig.mockResolvedValue({ enabled: true, rewardCredits: 15 });
@@ -833,11 +835,29 @@ describe('ProfileSetupScreen', () => {
       spy.mockRestore();
     });
 
-    it('texto fora do formato que falha sem rede não vira código pendente', async () => {
+    it('texto que não é cupom: o coach pede os 6 caracteres e fica no passo, sem conferir', async () => {
       enable();
-      mockReferralCheck.mockRejectedValue(new Error('Network Error'));
-      mockReferralRedeem.mockRejectedValue(new Error('Network Error'));
-      const spy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      const utils = renderScreen();
+      await completeOnboarding(utils, { total: 11 });
+      await utils.findByText('11 / 11');
+
+      fireEvent.changeText(utils.getByPlaceholderText('Digite aqui...'), 'x'.repeat(40));
+      fireEvent.press(utils.getByTestId('send-btn'));
+
+      await waitFor(() => expect(lastCoachMessage(utils)).toBe(INVALID_COUPON));
+      expect(utils.getByText('11 / 11')).toBeTruthy();
+      expect(mockReferralCheck).not.toHaveBeenCalled();
+      expect(mockProfileSetup).not.toHaveBeenCalled();
+
+      fireEvent.press(await utils.findByText('Seguir sem cupom'));
+      await waitFor(() => expect(mockSetProfileComplete).toHaveBeenCalledWith(true));
+      expect(mockReferralCheck).not.toHaveBeenCalled();
+      expect(mockReferralRedeem).not.toHaveBeenCalled();
+      expect(useReferralStore.getState().retry).toBeNull();
+    });
+
+    it('"não tenho" digitado também fica no passo, sem conferir', async () => {
+      enable();
       const utils = renderScreen();
       await completeOnboarding(utils, { total: 11 });
       await utils.findByText('11 / 11');
@@ -845,10 +865,41 @@ describe('ProfileSetupScreen', () => {
       fireEvent.changeText(utils.getByPlaceholderText('Digite aqui...'), 'não tenho');
       fireEvent.press(utils.getByTestId('send-btn'));
 
-      await waitFor(() => expect(mockSetProfileComplete).toHaveBeenCalledWith(true));
-      expect(useReferralStore.getState().code).toBeNull();
-      expect(useReferralStore.getState().retry).toBeNull();
-      spy.mockRestore();
+      await waitFor(() => expect(lastCoachMessage(utils)).toBe(INVALID_COUPON));
+      expect(mockReferralCheck).not.toHaveBeenCalled();
+      expect(mockProfileSetup).not.toHaveBeenCalled();
+    });
+
+    it('mensagem de compartilhar colada vira o código', async () => {
+      enable();
+      const utils = renderScreen();
+      await completeOnboarding(utils, { total: 11 });
+      await utils.findByText('11 / 11');
+
+      fireEvent.changeText(
+        utils.getByPlaceholderText('Digite aqui...'),
+        'Usa meu cupom K7MX3P e ganha 15 créditos no calorIA!',
+      );
+      fireEvent.press(utils.getByTestId('send-btn'));
+
+      await waitFor(() => expect(mockReferralRedeem).toHaveBeenCalledWith('K7MX3P'));
+      expect(mockReferralCheck).toHaveBeenCalledWith('K7MX3P');
+    });
+
+    it('link colado vira o código', async () => {
+      enable();
+      const utils = renderScreen();
+      await completeOnboarding(utils, { total: 11 });
+      await utils.findByText('11 / 11');
+
+      fireEvent.changeText(
+        utils.getByPlaceholderText('Digite aqui...'),
+        'olha: https://app.caloriaoficial.com.br/convite?c=k7m2qx',
+      );
+      fireEvent.press(utils.getByTestId('send-btn'));
+
+      await waitFor(() => expect(mockReferralRedeem).toHaveBeenCalledWith('K7M2QX'));
+      expect(mockReferralCheck).toHaveBeenCalledWith('K7M2QX');
     });
 
     it.each([

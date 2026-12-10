@@ -3,12 +3,62 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import { kvStorage } from '@shared/services/storage';
 import { normalizeReferralCode } from '@shared/services/referrals.service';
 
-/** Aceita `…/convite?c=CODIGO` (web e universal link) e `caloria://convite?c=CODIGO`. */
+/** Links de verdade são curtos; acima disso nem tenta (entrada hostil ou colada errada). */
+const MAX_URL_LENGTH = 2048;
+
+/** decodeURIComponent lança com escape quebrado (`%E0%A4%A`): vira null. */
+function safeDecode(value: string): string | null {
+  try {
+    return decodeURIComponent(value.replace(/\+/g, ' '));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Aceita `…/convite?c=CODIGO` (web e universal link) e `caloria://convite?c=CODIGO`.
+ *
+ * Total: nunca lança. A query é lida à mão, sem URL/URLSearchParams — no React
+ * Native o parser nativo lança com link malformado e derrubava o app.
+ */
 export function referralCodeFromURL(url: string): string | null {
-  const match = /^(?:https?:\/\/[^/?#]+\/convite\/?|caloria:\/\/convite\/?)\?([^#]*)(?:#.*)?$/.exec(url);
-  if (!match) return null;
-  const raw = new URLSearchParams(match[1]).get('c');
-  return raw ? normalizeReferralCode(raw) : null;
+  try {
+    if (typeof url !== 'string' || url.length > MAX_URL_LENGTH) return null;
+    const match = /^(?:https?:\/\/[^/?#]+\/convite\/?|caloria:\/\/convite\/?)\?([^#]*)(?:#.*)?$/.exec(url);
+    if (!match) return null;
+    for (const pair of match[1].split('&')) {
+      const eq = pair.indexOf('=');
+      if (eq === -1 || safeDecode(pair.slice(0, eq)) !== 'c') continue;
+      const raw = safeDecode(pair.slice(eq + 1));
+      // Como URLSearchParams.get: vale o primeiro `c`.
+      return raw ? normalizeReferralCode(raw) : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Código de indicação dentro de um texto colado no cadastro: um link
+ * `/convite?c=` no meio do texto, o símbolo logo depois da palavra "cupom"
+ * ("Usa meu cupom K7MX3P e ganha…") ou o texto inteiro normalizado. null se
+ * nada vale — quem chama nunca confere nem resgata um código inválido.
+ */
+export function extractReferralCode(text: string): string | null {
+  try {
+    if (typeof text !== 'string' || text.length > MAX_URL_LENGTH) return null;
+    for (const candidate of text.match(/(?:https?|caloria):\/\/\S+/gi) ?? []) {
+      const code = referralCodeFromURL(candidate.replace(/[.,;:!?)\]}>"'»]+$/, ''));
+      if (code) return code;
+    }
+    const afterWord = /\bcupom\b\s*:?\s*([^\s.,;:!?]+(?:-[^\s.,;:!?]+)?)/i.exec(text);
+    const fromWord = afterWord ? normalizeReferralCode(afterWord[1]) : null;
+    if (fromWord) return fromWord;
+    return normalizeReferralCode(text.trim());
+  } catch {
+    return null;
+  }
 }
 
 /** Cupom que o próprio usuário confirmou no ProfileSetup e que falhou por rede, 5xx ou 429. */

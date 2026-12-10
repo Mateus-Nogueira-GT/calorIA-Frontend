@@ -16,7 +16,7 @@ import {
   referralErrorMessage,
   referralsService,
 } from '@shared/services/referrals.service';
-import { useReferralStore } from '@features/referrals/store';
+import { extractReferralCode, useReferralStore } from '@features/referrals/store';
 import { showAlert } from '@shared/utils/show-alert';
 import { loadReferralsEnabled } from '@features/referrals/useReferralsEnabled';
 import { TypingIndicator } from '@features/coach/components/TypingIndicator';
@@ -219,9 +219,12 @@ export function validateStep(step: Step, raw: string): StepCheck {
   }
 
   if (step === 'coupon') {
-    // Só normaliza: quem diz se o cupom vale é o servidor, no commitCoupon.
-    // Fora do formato vai como digitado e a recusa vem com o motivo do servidor.
-    return { ok: true, value: normalizeReferralCode(value) ?? value.toUpperCase().replace(/[\s-]/g, '') };
+    // Vazio é "sem cupom" (as opções mandam ''). Texto colado (mensagem de
+    // compartilhar, link) vira o código; nada válido, o Coach pede de novo e
+    // o servidor nunca recebe um código fora do formato.
+    if (!value.trim()) return { ok: true, value: '' };
+    const code = extractReferralCode(value);
+    return code ? { ok: true, value: code } : { ok: false, reason: COUPON_INVALID };
   }
 
   return { ok: true, value };
@@ -327,6 +330,9 @@ function describeSubmitError(error: unknown): string {
 }
 
 const COUPON_REFUSAL_SUFFIX = ' Me manda outro cupom ou toque em "Seguir sem cupom".';
+const COUPON_INVALID =
+  'Esse cupom não parece certo. Me manda os 6 caracteres do cupom ou toque em "Seguir sem cupom".';
+const SKIP_COUPON_OPTION: OptionDef = { value: '', emoji: '➡️', title: 'Seguir sem cupom', description: '' };
 const COUPON_NOT_APPLIED = 'Não deu para aplicar o cupom agora. Seu cadastro foi concluído.';
 const COUPON_REFUSED_STATUSES = [409, 410, 422];
 
@@ -487,6 +493,8 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
     // usuário continua onde estava. Validar só no envio faria ele refazer todos.
     const check = validateStep(step, value);
     if (!check.ok) {
+      // Cupom inválido: a saída "Seguir sem cupom" fica sempre à mão.
+      if (step === 'coupon') setCouponOptions([SKIP_COUPON_OPTION]);
       retry(step, displayText, check.reason);
       return;
     }
@@ -648,7 +656,7 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
       if (reason) {
         busyRef.current = false;
         setCoachTyping(false);
-        setCouponOptions([{ value: '', emoji: '➡️', title: 'Seguir sem cupom', description: '' }]);
+        setCouponOptions([SKIP_COUPON_OPTION]);
         // A bolha recusada ganha id próprio: a próxima resposta usa `user-coupon`.
         setMessages([
           ...nextMessages.map((m) => (m.id === 'user-coupon' ? { ...m, id: `user-coupon-${retryCount}` } : m)),

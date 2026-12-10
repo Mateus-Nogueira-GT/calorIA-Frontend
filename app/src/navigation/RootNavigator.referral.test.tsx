@@ -1,16 +1,22 @@
 import React from 'react';
 import { Linking, Platform } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
-import { RootNavigator } from './RootNavigator';
+import { REFERRAL_LANDING_WAIT_MS, RootNavigator } from './RootNavigator';
 import { useAuthStore } from '@features/auth/store';
 import { useInviteStore } from '@features/invites/store';
 import { useReferralStore } from '@features/referrals/store';
 import { resetReferralsEnabledCache } from '@features/referrals/useReferralsEnabled';
 import { referralsService } from '@shared/services/referrals.service';
 
+let mockWelcomeRenders = 0;
 jest.mock('@features/auth/screens/WelcomeScreen', () => {
   const { Text } = jest.requireActual('react-native');
-  return { WelcomeScreen: () => <Text>Welcome route</Text> };
+  return {
+    WelcomeScreen: () => {
+      mockWelcomeRenders += 1;
+      return <Text>Welcome route</Text>;
+    },
+  };
 });
 jest.mock('@features/invites/screens/InviteScreen', () => {
   const { Text } = jest.requireActual('react-native');
@@ -44,6 +50,7 @@ const fetchConfig = referralsService.fetchConfig as jest.Mock;
 let original: string;
 beforeEach(() => {
   jest.clearAllMocks();
+  mockWelcomeRenders = 0;
   resetReferralsEnabledCache();
   fetchConfig.mockResolvedValue({ enabled: true });
   original = Platform.OS;
@@ -61,6 +68,7 @@ beforeEach(() => {
   jest.spyOn(Linking, 'getInitialURL').mockResolvedValue(null);
 });
 afterEach(() => {
+  jest.useRealTimers();
   delete (global as { window?: unknown }).window;
   Platform.OS = original as never;
   useReferralStore.setState({ code: null });
@@ -125,4 +133,107 @@ it('só grava o cupom do link depois que o store do cupom reidratou', async () =
   expect(useReferralStore.getState().code).toBeNull();
   await act(async () => useReferralStore.setState({ hydrated: true }));
   expect(useReferralStore.getState().code).toBe('K7MX3P');
+});
+
+describe('link malformado nunca derruba o app', () => {
+  const OriginalURL = global.URL;
+  const OriginalURLSearchParams = global.URLSearchParams;
+  afterEach(() => {
+    global.URL = OriginalURL;
+    global.URLSearchParams = OriginalURLSearchParams;
+  });
+  const breakNativeParsers = () => {
+    // Como no React Native 0.85: URL/URLSearchParams lançam com entrada estranha.
+    global.URL = jest.fn(() => {
+      throw new TypeError('Invalid URL');
+    }) as unknown as typeof URL;
+    global.URLSearchParams = jest.fn(() => {
+      throw new Error('not implemented');
+    }) as unknown as typeof URLSearchParams;
+  };
+
+  it('nativo: grava o cupom do link mesmo sem URL/URLSearchParams', async () => {
+    Platform.OS = 'ios';
+    useReferralStore.setState({ code: null, hydrated: true });
+    (Linking.getInitialURL as jest.Mock).mockResolvedValue('caloria://convite?c=k7mx3p');
+    breakNativeParsers();
+    const screen = render(<RootNavigator />);
+    expect(await screen.findByText('Welcome route')).toBeTruthy();
+    expect(useReferralStore.getState().code).toBe('K7MX3P');
+  });
+
+  it('nativo: link com escape quebrado é ignorado sem erro', async () => {
+    Platform.OS = 'ios';
+    useReferralStore.setState({ code: null, hydrated: true });
+    (Linking.getInitialURL as jest.Mock).mockResolvedValue('https://x/convite?c=%E0%A4%A');
+    breakNativeParsers();
+    const screen = render(<RootNavigator />);
+    expect(await screen.findByText('Welcome route')).toBeTruthy();
+    expect(useReferralStore.getState().code).toBeNull();
+  });
+
+  it('web: se limpar a barra de endereço falhar, o cupom fica e a tela abre', async () => {
+    fetchConfig.mockResolvedValue({ enabled: false });
+    useReferralStore.setState({ code: null, hydrated: true });
+    (global as unknown as { window: { location: { href: string } } }).window.location.href =
+      'https://app.caloriaoficial.com.br/convite?c=K7MX3P';
+    global.URL = jest.fn(() => {
+      throw new TypeError('Invalid URL');
+    }) as unknown as typeof URL;
+    const screen = render(<RootNavigator />);
+    expect(await screen.findByText('Welcome route')).toBeTruthy();
+    expect(useReferralStore.getState().code).toBe('K7MX3P');
+  });
+});
+
+describe('landing decidida uma vez (não interrompe o cadastro)', () => {
+  function deferredConfig() {
+    let resolve!: (c: { enabled: boolean }) => void;
+    fetchConfig.mockReturnValue(
+      new Promise((r) => {
+        resolve = r;
+      }),
+    );
+    return (c: { enabled: boolean }) => resolve(c);
+  }
+
+  it('config ligada chega dentro da espera: carregando neutro e depois a landing, sem Welcome antes', async () => {
+    const resolve = deferredConfig();
+    const screen = render(<RootNavigator />);
+    await act(async () => {});
+    expect(screen.getByLabelText('Carregando')).toBeTruthy();
+    expect(screen.queryByText('Welcome route')).toBeNull();
+    await act(async () => resolve({ enabled: true }));
+    expect(await screen.findByText('Seu cupom: K7M2QX')).toBeTruthy();
+    expect(mockWelcomeRenders).toBe(0);
+  });
+
+  it('config lenta: Welcome depois da espera e a landing nunca a substitui depois', async () => {
+    jest.useFakeTimers();
+    const resolve = deferredConfig();
+    const screen = render(<RootNavigator />);
+    await act(async () => {});
+    expect(screen.queryByText('Welcome route')).toBeNull();
+    await act(async () => {
+      jest.advanceTimersByTime(REFERRAL_LANDING_WAIT_MS);
+    });
+    expect(screen.getByText('Welcome route')).toBeTruthy();
+    await act(async () => resolve({ enabled: true }));
+    await act(async () => {
+      jest.advanceTimersByTime(REFERRAL_LANDING_WAIT_MS);
+    });
+    expect(screen.getByText('Welcome route')).toBeTruthy();
+    expect(screen.queryByText('Seu cupom: K7M2QX')).toBeNull();
+    // Cupom continua guardado para o passo do cadastro.
+    expect(useReferralStore.getState().code).toBe('K7M2QX');
+  });
+
+  it('config falhou: segue para o Welcome e não mostra a landing depois', async () => {
+    fetchConfig.mockRejectedValueOnce(new Error('offline'));
+    const screen = render(<RootNavigator />);
+    expect(await screen.findByText('Welcome route')).toBeTruthy();
+    fetchConfig.mockResolvedValue({ enabled: true });
+    await act(async () => {});
+    expect(screen.queryByText('Seu cupom: K7M2QX')).toBeNull();
+  });
 });

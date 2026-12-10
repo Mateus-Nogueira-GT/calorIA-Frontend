@@ -42,22 +42,29 @@ it('mostra o cupom e compartilha o texto pronto', async () => {
   expect(Share.share).toHaveBeenCalledWith({ message: summary.shareText });
 });
 
-it('no celular não oferece Copiar cupom', async () => {
+it('no celular não oferece Copiar cupom nem Copiar link (sem módulo nativo de área de transferência)', async () => {
   const screen = render(<ReferralScreen />);
   await screen.findByText('K7M2QX');
   expect(screen.queryByText('Copiar cupom')).toBeNull();
+  expect(screen.queryByText('Copiar link')).toBeNull();
 });
 
 describe('web', () => {
   const writeText = jest.fn();
+  const webShare = jest.fn();
   let original: string;
+  const originalNavigator = global.navigator;
+  const setNavigator = (value: Record<string, unknown>) =>
+    Object.defineProperty(global, 'navigator', { value, configurable: true });
   beforeEach(() => {
     original = Platform.OS;
     Platform.OS = 'web';
-    Object.defineProperty(global, 'navigator', { value: { clipboard: { writeText } }, configurable: true });
+    // Desktop sem Web Share: só a área de transferência.
+    setNavigator({ clipboard: { writeText } });
   });
   afterEach(() => {
     Platform.OS = original as never;
+    Object.defineProperty(global, 'navigator', { value: originalNavigator, configurable: true });
   });
   it('Copiar cupom copia o código e avisa', async () => {
     writeText.mockResolvedValue(undefined);
@@ -73,6 +80,32 @@ describe('web', () => {
     await screen.findByText('K7M2QX');
     fireEvent.press(screen.getByText('Copiar cupom'));
     expect(await screen.findByText('Selecione o cupom acima para copiá-lo.')).toBeTruthy();
+  });
+  it('Copiar link copia o endereço do convite e avisa', async () => {
+    writeText.mockResolvedValue(undefined);
+    const screen = render(<ReferralScreen />);
+    await screen.findByText('K7M2QX');
+    fireEvent.press(screen.getByText('Copiar link'));
+    expect(await screen.findByText('Link copiado.')).toBeTruthy();
+    expect(writeText).toHaveBeenCalledWith(summary.url);
+  });
+  it('sem Web Share, Compartilhar copia a mensagem inteira (sem erro)', async () => {
+    writeText.mockResolvedValue(undefined);
+    const screen = render(<ReferralScreen />);
+    await screen.findByText('K7M2QX');
+    fireEvent.press(screen.getByText('Compartilhar'));
+    expect(await screen.findByText('Mensagem copiada.')).toBeTruthy();
+    expect(writeText).toHaveBeenCalledWith(summary.shareText);
+    expect(Share.share).not.toHaveBeenCalled();
+    expect(screen.queryByText('Não foi possível compartilhar agora.')).toBeNull();
+  });
+  it('com Web Share, Compartilhar usa a folha de compartilhar', async () => {
+    setNavigator({ clipboard: { writeText }, share: webShare });
+    const screen = render(<ReferralScreen />);
+    await screen.findByText('K7M2QX');
+    fireEvent.press(screen.getByText('Compartilhar'));
+    expect(Share.share).toHaveBeenCalledWith({ message: summary.shareText });
+    expect(writeText).not.toHaveBeenCalled();
   });
 });
 
@@ -116,4 +149,11 @@ it('erro ao carregar mostra Tentar de novo e recarrega', async () => {
   fireEvent.press(await screen.findByText('Tentar de novo'));
   expect(await screen.findByText('K7M2QX')).toBeTruthy();
   expect(me).toHaveBeenCalledTimes(2);
+});
+
+it('404 (Indique e ganhe desligado): avisa que não está disponível, sem erro de conexão', async () => {
+  me.mockRejectedValueOnce({ response: { status: 404 } });
+  const screen = render(<ReferralScreen />);
+  expect(await screen.findByText('Indique e ganhe não está disponível agora.')).toBeTruthy();
+  expect(screen.queryByText('Verifique sua conexão e tente novamente.')).toBeNull();
 });

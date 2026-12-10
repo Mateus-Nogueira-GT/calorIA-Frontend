@@ -6,17 +6,22 @@ import { referralsService, type ReferralSummary } from '@shared/services/referra
 import { colors, radius, spacing } from '@theme';
 
 const REWARD_CREDITS = 15;
-const labels = { share: 'Compartilhar', copy: 'Copiar cupom' } as const;
+const labels = { share: 'Compartilhar', copy: 'Copiar cupom', copyLink: 'Copiar link' } as const;
 
-// Sem dependência nativa de área de transferência: copiar só existe na web;
-// no celular, o cupom é selecionável e há "Compartilhar".
+// Sem dependência nativa de área de transferência (nenhum módulo instalado, e
+// um novo não chegaria por OTA): copiar só existe na web; no celular, o cupom é
+// selecionável e há "Compartilhar".
 const canCopy = () =>
   Platform.OS === 'web' && typeof navigator !== 'undefined' && !!navigator.clipboard;
+/** Web sem Web Share (desktop): Share.share do react-native-web falharia. */
+const webShareMissing = () =>
+  Platform.OS === 'web' &&
+  (typeof navigator === 'undefined' || typeof navigator.share !== 'function');
 
 export function ReferralScreen(): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const [summary, setSummary] = useState<ReferralSummary | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<false | 'network' | 'unavailable'>(false);
   const [notice, setNotice] = useState<string | null>(null);
   const version = useRef(0);
   const mounted = useRef(true);
@@ -27,8 +32,11 @@ export function ReferralScreen(): React.JSX.Element {
     try {
       const data = await referralsService.me();
       if (mounted.current && current === version.current) setSummary(data);
-    } catch {
-      if (mounted.current && current === version.current) setFailed(true);
+    } catch (error) {
+      // 404: a chave foi desligada (ex.: push antigo) — não é falha de conexão.
+      const status = (error as { response?: { status?: number } })?.response?.status;
+      if (mounted.current && current === version.current)
+        setFailed(status === 404 ? 'unavailable' : 'network');
     }
   }, []);
   useEffect(() => {
@@ -41,22 +49,35 @@ export function ReferralScreen(): React.JSX.Element {
 
   async function share() {
     if (!summary) return;
+    if (webShareMissing()) {
+      // Desktop: copia a mensagem pronta (cupom + link) em vez de dar erro.
+      await copyText(summary.shareText, 'Mensagem copiada.');
+      return;
+    }
     try {
       await Share.share({ message: summary.shareText });
     } catch {
       setNotice('Não foi possível compartilhar agora.');
     }
   }
-  async function copy() {
-    if (!summary) return;
+  async function copyText(text: string, done: string) {
     try {
-      await navigator.clipboard.writeText(summary.code);
-      setNotice('Cupom copiado.');
+      await navigator.clipboard.writeText(text);
+      setNotice(done);
     } catch {
       setNotice('Selecione o cupom acima para copiá-lo.');
     }
   }
+  const copy = () => (summary ? copyText(summary.code, 'Cupom copiado.') : undefined);
+  const copyLink = () => (summary ? copyText(summary.url, 'Link copiado.') : undefined);
 
+  if (failed === 'unavailable') {
+    return (
+      <View style={styles.screen}>
+        <Text style={styles.padded}>Indique e ganhe não está disponível agora.</Text>
+      </View>
+    );
+  }
   if (failed) {
     return (
       <View style={styles.screen}>
@@ -97,9 +118,14 @@ export function ReferralScreen(): React.JSX.Element {
         <>
           <Button onPress={share}>{labels.share}</Button>
           {canCopy() && (
-            <Button variant="secondary" onPress={copy}>
-              {labels.copy}
-            </Button>
+            <>
+              <Button variant="secondary" onPress={copy}>
+                {labels.copy}
+              </Button>
+              <Button variant="secondary" onPress={copyLink}>
+                {labels.copyLink}
+              </Button>
+            </>
           )}
         </>
       )}

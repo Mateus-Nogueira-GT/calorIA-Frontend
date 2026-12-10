@@ -42,8 +42,14 @@ import { inviteTokenFromURL, useInviteStore } from '@features/invites/store';
 import { referralCodeFromURL, useReferralStore } from '@features/referrals/store';
 import { ReferralScreen } from '@features/referrals/screens/ReferralScreen';
 import { ReferralLandingScreen } from '@features/referrals/screens/ReferralLandingScreen';
-import { useReferralsEnabled } from '@features/referrals/useReferralsEnabled';
+import { loadReferralsEnabled } from '@features/referrals/useReferralsEnabled';
 import { usePendingReferralRetry } from '@features/referrals/usePendingReferralRetry';
+
+/**
+ * Web com cupom: quanto a tela neutra espera a config antes de decidir entre a
+ * landing e o fluxo normal. Depois disso a decisão não muda nesta sessão.
+ */
+export const REFERRAL_LANDING_WAIT_MS = 3000;
 
 const RootStack = createNativeStackNavigator<RootStackParamList>();
 const AuthStack = createNativeStackNavigator<AuthStackParamList>();
@@ -147,8 +153,9 @@ export function RootNavigator(): React.JSX.Element {
   usePendingReferralRetry();
   const pendingReferralCode = useReferralStore((s) => s.code);
   const referralHydrated = useReferralStore((s) => s.hydrated);
-  const referralsEnabled = useReferralsEnabled();
   const [landingDismissed, setLandingDismissed] = useState(false);
+  // Decidida UMA vez: a landing nunca substitui o Welcome/cadastro já aberto.
+  const [landingDecision, setLandingDecision] = useState<'show' | 'skip' | null>(null);
 
   // Push (B4): captura toque em notificação com o app fechado (cold start) ou
   // aberto e guarda até a navegação autenticada montar.
@@ -180,24 +187,35 @@ export function RootNavigator(): React.JSX.Element {
     // Os dois stores precisam ter reidratado: senão a reidratação tardia
     // sobrescreve o token/cupom que acabou de chegar pelo link.
     if (!inviteHydrated || !referralHydrated) return;
+    // Total: link malformado nunca vira exceção sem tratamento (no nativo o
+    // parser de URL do React Native lança). No pior caso o link é ignorado.
     const receive = (url: string) => {
-      const token = inviteTokenFromURL(url);
-      if (token) {
-        useInviteStore.getState().setToken(token);
-        setInviteAuthRequested(false);
-        if (Platform.OS === 'web' && typeof window !== 'undefined') {
-          window.history.replaceState({}, '', '/convite');
+      try {
+        const token = inviteTokenFromURL(url);
+        if (token) {
+          useInviteStore.getState().setToken(token);
+          setInviteAuthRequested(false);
+          if (Platform.OS === 'web' && typeof window !== 'undefined') {
+            window.history.replaceState({}, '', '/convite');
+          }
+          return;
         }
-        return;
-      }
-      const code = referralCodeFromURL(url);
-      if (code) {
-        useReferralStore.getState().setCode(code);
-        if (Platform.OS === 'web' && typeof window !== 'undefined') {
-          const clean = new URL(window.location.href);
-          clean.searchParams.delete('c');
-          window.history.replaceState({}, '', clean.pathname + clean.search + clean.hash);
+        const code = referralCodeFromURL(url);
+        if (code) {
+          useReferralStore.getState().setCode(code);
+          if (Platform.OS === 'web' && typeof window !== 'undefined') {
+            // Só limpa a barra de endereço; se falhar, o cupom já foi guardado.
+            try {
+              const clean = new URL(window.location.href);
+              clean.searchParams.delete('c');
+              window.history.replaceState({}, '', clean.pathname + clean.search + clean.hash);
+            } catch {
+              // barra de endereço fica como está
+            }
+          }
         }
+      } catch {
+        // link ignorado
       }
     };
     if (Platform.OS === 'web' && typeof window !== 'undefined') receive(window.location.href);
@@ -284,16 +302,39 @@ export function RootNavigator(): React.JSX.Element {
 
   // Web sem sessão com cupom de um link: a landing vem antes do cadastro; o
   // convite de admin tem prioridade e "Continuar no navegador" mantém o cupom.
-  const showingReferralLanding = Boolean(
+  const landingCandidate = Boolean(
     Platform.OS === 'web' &&
       !isAuthenticated &&
       hasHydrated &&
       referralHydrated &&
-      referralsEnabled &&
       pendingReferralCode &&
-      !landingDismissed &&
       !showingInvite,
   );
+
+  // A config decide a landing, mas sem trocar a tela debaixo de quem já começou
+  // o cadastro: enquanto ela não chega, uma tela neutra (não o Welcome) por no
+  // máximo REFERRAL_LANDING_WAIT_MS. Ligada a tempo → landing; desligada, falha
+  // ou demora → fluxo normal, e a landing não aparece mais nesta sessão.
+  useEffect(() => {
+    if (!landingCandidate || landingDecision !== null) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      if (active) setLandingDecision('skip');
+    }, REFERRAL_LANDING_WAIT_MS);
+    void loadReferralsEnabled().then((enabled) => {
+      if (!active) return;
+      clearTimeout(timer);
+      setLandingDecision(enabled ? 'show' : 'skip');
+    });
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [landingCandidate, landingDecision]);
+
+  const waitingLandingDecision = landingCandidate && landingDecision === null;
+  const showingReferralLanding =
+    landingCandidate && landingDecision === 'show' && !landingDismissed;
 
   // Push (B4): navega para o destino da notificação somente depois de a
   // navegação autenticada estar pronta e registra POST /push/opened.
@@ -310,10 +351,18 @@ export function RootNavigator(): React.JSX.Element {
     const tap = pendingPushTap;
     setPendingPushTap(null);
     const { route, sendId } = tap;
-    if (route.name === 'Evolution') {
+    if (route.name === 'Referral') {
+      // Push antigo com a funcionalidade já desligada abriria uma tela de erro:
+      // confere a chave (cache da sessão) e, desligada ou sem resposta, ignora a
+      // rota — o app fica onde abriu.
+      void loadReferralsEnabled().then((enabled) => {
+        // A sessão pode ter acabado durante a checagem: só navega no app logado.
+        const auth = useAuthStore.getState();
+        const stillInApp = auth.isAuthenticated && auth.profileComplete === true;
+        if (enabled && stillInApp && navigationRef.isReady()) navigationRef.navigate('Referral');
+      });
+    } else if (route.name === 'Evolution') {
       navigationRef.navigate('Evolution');
-    } else if (route.name === 'Referral') {
-      navigationRef.navigate('Referral');
     } else if (route.name === 'Scanner') {
       navigationRef.navigate('Scanner', route.params);
     } else {
@@ -330,6 +379,14 @@ export function RootNavigator(): React.JSX.Element {
     return (
       <View style={splashStyles.container}>
         <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
+  if (waitingLandingDecision) {
+    return (
+      <View style={splashStyles.container}>
+        <ActivityIndicator size="large" accessibilityLabel="Carregando" />
       </View>
     );
   }
