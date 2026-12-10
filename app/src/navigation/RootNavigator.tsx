@@ -39,6 +39,7 @@ import { HeaderCloseButton } from '@features/credits/components/HeaderCloseButto
 import { AdminScreen } from '@features/admin/screens/AdminScreen';
 import { InviteScreen } from '@features/invites/screens/InviteScreen';
 import { inviteTokenFromURL, useInviteStore } from '@features/invites/store';
+import { referralCodeFromURL, useReferralStore } from '@features/referrals/store';
 
 const RootStack = createNativeStackNavigator<RootStackParamList>();
 const AuthStack = createNativeStackNavigator<AuthStackParamList>();
@@ -174,6 +175,16 @@ export function RootNavigator(): React.JSX.Element {
         setInviteAuthRequested(false);
         if (Platform.OS === 'web' && typeof window !== 'undefined') {
           window.history.replaceState({}, '', '/convite');
+        }
+        return;
+      }
+      const code = referralCodeFromURL(url);
+      if (code) {
+        useReferralStore.getState().setCode(code);
+        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+          const clean = new URL(window.location.href);
+          clean.searchParams.delete('c');
+          window.history.replaceState({}, '', clean.pathname + clean.search + clean.hash);
         }
       }
     };
