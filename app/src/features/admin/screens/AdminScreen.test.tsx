@@ -26,7 +26,12 @@ jest.mock('@shared/services/admin.service', () => ({
     revokeInvite: jest.fn(),
     overview: jest.fn(() => new Promise(() => {})),
     users: jest.fn(() => new Promise(() => {})),
+    referrals: jest.fn(() => new Promise(() => {})),
   },
+}));
+let mockReferralsEnabled = false;
+jest.mock('@features/referrals/useReferralsEnabled', () => ({
+  useReferralsEnabled: () => mockReferralsEnabled,
 }));
 jest.mock('@shared/services/profile.service', () => ({ profileService: { getMe: jest.fn() } }));
 const getMe = profileService.getMe as jest.Mock;
@@ -199,4 +204,19 @@ it('gerar outro com a mesma identificação usa o rótulo do item e uma chave no
   const screen = render(<AdminScreen initialTab="invites" />);
   fireEvent.press(await screen.findByText('Gerar outro com a mesma identificação'));
   await waitFor(() => expect(create).toHaveBeenCalledWith('Convite Rafael', expect.any(String)));
+});
+
+it('aba Indicações só aparece com indicações ligadas', async () => {
+  getMe.mockResolvedValue({ is_admin: true });
+  mockReferralsEnabled = false;
+  const off = render(<AdminScreen initialTab="invites" />);
+  await waitFor(() => expect(off.getByText('Pacotes')).toBeTruthy());
+  expect(off.queryByText('Indicações')).toBeNull();
+  off.unmount();
+  mockReferralsEnabled = true;
+  const on = render(<AdminScreen initialTab="invites" />);
+  await waitFor(() => expect(on.getByText('Indicações')).toBeTruthy());
+  fireEvent.press(on.getByText('Indicações'));
+  expect((adminService as unknown as { referrals: jest.Mock }).referrals).toHaveBeenCalled();
+  mockReferralsEnabled = false;
 });

@@ -310,6 +310,8 @@ export function RootNavigator(): React.JSX.Element {
     const { route, sendId } = tap;
     if (route.name === 'Evolution') {
       navigationRef.navigate('Evolution');
+    } else if (route.name === 'Referral') {
+      navigationRef.navigate('Referral');
     } else if (route.name === 'Scanner') {
       navigationRef.navigate('Scanner', route.params);
     } else {

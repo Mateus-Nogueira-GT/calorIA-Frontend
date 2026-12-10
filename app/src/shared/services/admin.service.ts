@@ -94,7 +94,30 @@ export interface AdminCreditPackage {
 }
 export type CreditPackageInput = Pick<AdminCreditPackage, 'code' | 'name' | 'credits' | 'price_cents'>;
 
+export interface AdminReferralRow {
+  userId: string;
+  name: string | null;
+  email: string | null;
+  code: string;
+  disabled: boolean;
+  joined: number;
+  rewarded: number;
+  capped: number;
+  earnedCredits: number;
+}
+
 export const adminService = {
+  referrals: () =>
+    api
+      .get<{ items: AdminReferralRow[] }>('/admin/referrals', { params: { limit: 100 } })
+      .then((r) => r.data.items),
+  setReferralDisabled: (userId: string, disabled: boolean) =>
+    api
+      .post<{ code: string; disabled: boolean }>(
+        `/admin/referrals/${userId}/${disabled ? 'disable' : 'enable'}`,
+        {},
+      )
+      .then((r) => r.data),
   creditPackages: () =>
     api
       .get<{ packages: AdminCreditPackage[] }>('/admin/credit-packages')

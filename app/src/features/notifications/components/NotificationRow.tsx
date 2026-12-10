@@ -19,7 +19,7 @@ export function NotificationRow({ notification, onPress }: Props): React.JSX.Ele
       accessibilityState={{ selected: !notification.read }}
       style={[styles.row, !notification.read && styles.rowUnread]}
     >
-      <Avatar size='sm' emoji={notification.actor.avatarEmoji ?? '🙂'} backgroundColor={colors.brandMutedSurface} />
+      <Avatar size='sm' emoji={notification.actor.avatarEmoji ?? (notification.type === 'referral_reward' ? '🎁' : '🙂')} backgroundColor={colors.brandMutedSurface} />
       <View style={styles.body}>
         <Text style={styles.text}>
           <Text style={styles.actor}>{notification.actor.name}</Text> {notification.message}

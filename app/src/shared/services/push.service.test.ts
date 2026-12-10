@@ -399,6 +399,13 @@ describe('pushService — parseNotificationTap e POST /push/opened (B4)', () => 
     },
   );
 
+  it('push de recompensa de indicação abre a rota Referral', () => {
+    expect(parseNotificationTap({ type: 'referral_reward' })).toEqual({
+      sendId: null,
+      route: { name: 'Referral' },
+    });
+  });
+
   it.each(payloadsFixture.ignored)('ignora payload desconhecido %o', ({ data }) => {
     expect(parseNotificationTap(data)).toBeNull();
   });
