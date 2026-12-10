@@ -809,6 +809,23 @@ describe('ProfileSetupScreen', () => {
       spy.mockRestore();
     });
 
+    it('texto fora do formato que falha sem rede não vira código pendente', async () => {
+      enable();
+      mockReferralCheck.mockRejectedValue(new Error('Network Error'));
+      mockReferralRedeem.mockRejectedValue(new Error('Network Error'));
+      const spy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      const utils = renderScreen();
+      await completeOnboarding(utils, { total: 11 });
+      await utils.findByText('11 / 11');
+
+      fireEvent.changeText(utils.getByPlaceholderText('Digite aqui...'), 'não tenho');
+      fireEvent.press(utils.getByTestId('send-btn'));
+
+      await waitFor(() => expect(mockSetProfileComplete).toHaveBeenCalledWith(true));
+      expect(useReferralStore.getState().code).toBeNull();
+      spy.mockRestore();
+    });
+
     it('resgate recusado com 409: conclui o cadastro e apaga o código', async () => {
       enable();
       useReferralStore.setState({ code: 'K7MX3P' });

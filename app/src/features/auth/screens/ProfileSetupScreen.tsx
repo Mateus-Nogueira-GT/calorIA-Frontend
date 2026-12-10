@@ -365,7 +365,9 @@ async function redeemCoupon(code: string): Promise<void> {
       setCode(null);
       Alert.alert('Cupom', referralErrorMessage(error) ?? COUPON_NOT_APPLIED);
     } else {
-      setCode(code);
+      // Só um código bem formado fica guardado (texto livre como "não tenho"
+      // também chega aqui quando a checagem falhou sem resposta).
+      setCode(normalizeReferralCode(code));
       Alert.alert('Cupom', COUPON_NOT_APPLIED);
     }
   }
