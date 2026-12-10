@@ -7,6 +7,7 @@ export const notificationTypeEnum = z.enum([
   'challenge_rank',
   'friend_request',
   'friend_accepted',
+  'referral_reward',
 ])
 
 // Espelha o PostAuthor do frontend ({ id, name, avatarEmoji? }).

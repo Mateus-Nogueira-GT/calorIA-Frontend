@@ -122,8 +122,8 @@ async function invites(f: FastifyInstance, days: number): Promise<AdminOverview[
      SELECT
        (SELECT count(*) FILTER (WHERE created_at >= w.cur) FROM credit_invites) AS created_cur,
        (SELECT count(*) FILTER (WHERE created_at >= w.prev AND created_at < w.cur) FROM credit_invites) AS created_prev,
-       (SELECT count(*) FILTER (WHERE created_at >= w.cur) FROM credit_welcome_claims) AS redeemed_cur,
-       (SELECT count(*) FILTER (WHERE created_at >= w.prev AND created_at < w.cur) FROM credit_welcome_claims) AS redeemed_prev,
+       (SELECT count(*) FILTER (WHERE invite_id IS NOT NULL AND created_at >= w.cur) FROM credit_welcome_claims) AS redeemed_cur,
+       (SELECT count(*) FILTER (WHERE invite_id IS NOT NULL AND created_at >= w.prev AND created_at < w.cur) FROM credit_welcome_claims) AS redeemed_prev,
        (SELECT count(*) FILTER (WHERE status = 'used' AND created_at >= w.cur) FROM credit_invites) AS used_of_created,
        (SELECT count(*) FILTER (WHERE status = 'active' AND expires_at <= now() AND expires_at >= w.cur) FROM credit_invites) AS expired_unused,
        (SELECT count(*) FILTER (WHERE status = 'revoked' AND created_at >= w.cur) FROM credit_invites) AS revoked

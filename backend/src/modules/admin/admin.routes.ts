@@ -6,6 +6,7 @@ import type { JwtPayload } from '../../shared/types.js'
 import { assertInvitesEnabled, createInvite } from '../credit-invites/credit-invites.service.js'
 import { grantCredits, setUnlimited } from '../credits/credit-grants.service.js'
 import { registerCreditErrors } from '../credits/credits.errors.js'
+import { assertReferralsEnabled } from '../referrals/referrals.service.js'
 import {
   createPackage,
   createPackageBodySchema,
@@ -25,6 +26,7 @@ import {
 } from '../subscriptions/subscriptions.schemas.js'
 import { listInvites } from './admin-invites.service.js'
 import { getOverview } from './admin-overview.service.js'
+import { listReferrals, setReferralDisabled } from './admin-referrals.service.js'
 import { listUsers } from './admin-users.service.js'
 import {
   adminOverviewSchema,
@@ -34,6 +36,7 @@ import {
   grantResponseSchema,
   invitesQuerySchema,
   periodQuerySchema,
+  referralsQuerySchema,
   unlimitedBodySchema,
   unlimitedResponseSchema,
   userIdParamsSchema,
@@ -102,8 +105,27 @@ const routes: FastifyPluginAsyncZod = async (f) => {
   )
 
   await f.register(invitesRoutes)
+  await f.register(referralsRoutes)
   await f.register(plansRoutes)
   await f.register(packagesRoutes)
+}
+
+/** Cupom de indicação: depende de REFERRALS_ENABLED (escopo próprio, herda JWT e guard). */
+const referralsRoutes: FastifyPluginAsyncZod = async (f) => {
+  f.addHook('preHandler', async () => assertReferralsEnabled())
+  f.get('/referrals', { schema: { querystring: referralsQuerySchema } }, (req) =>
+    listReferrals(f, req.query.limit),
+  )
+  f.post(
+    '/referrals/:userId/disable',
+    { schema: { params: z.object({ userId: z.string().uuid() }) } },
+    (req) => setReferralDisabled(f, req.params.userId, true),
+  )
+  f.post(
+    '/referrals/:userId/enable',
+    { schema: { params: z.object({ userId: z.string().uuid() }) } },
+    (req) => setReferralDisabled(f, req.params.userId, false),
+  )
 }
 
 /** Pacotes de recarga: dependem de CREDIT_PURCHASES_ENABLED (escopo próprio, herda JWT e guard). */
