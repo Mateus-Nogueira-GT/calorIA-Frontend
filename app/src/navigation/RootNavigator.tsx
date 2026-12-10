@@ -41,6 +41,8 @@ import { InviteScreen } from '@features/invites/screens/InviteScreen';
 import { inviteTokenFromURL, useInviteStore } from '@features/invites/store';
 import { referralCodeFromURL, useReferralStore } from '@features/referrals/store';
 import { ReferralScreen } from '@features/referrals/screens/ReferralScreen';
+import { ReferralLandingScreen } from '@features/referrals/screens/ReferralLandingScreen';
+import { useReferralsEnabled } from '@features/referrals/useReferralsEnabled';
 import { usePendingReferralRetry } from '@features/referrals/usePendingReferralRetry';
 
 const RootStack = createNativeStackNavigator<RootStackParamList>();
@@ -143,6 +145,10 @@ export function RootNavigator(): React.JSX.Element {
   const [inviteAuthRequested, setInviteAuthRequested] = useState(false);
 
   usePendingReferralRetry();
+  const pendingReferralCode = useReferralStore((s) => s.code);
+  const referralHydrated = useReferralStore((s) => s.hydrated);
+  const referralsEnabled = useReferralsEnabled();
+  const [landingDismissed, setLandingDismissed] = useState(false);
 
   // Push (B4): captura toque em notificação com o app fechado (cold start) ou
   // aberto e guarda até a navegação autenticada montar.
@@ -274,6 +280,19 @@ export function RootNavigator(): React.JSX.Element {
 
   const showingInvite = Boolean(pendingInvite && !inviteAuthRequested && hasHydrated);
 
+  // Web sem sessão com cupom de um link: a landing vem antes do cadastro; o
+  // convite de admin tem prioridade e "Continuar no navegador" mantém o cupom.
+  const showingReferralLanding = Boolean(
+    Platform.OS === 'web' &&
+      !isAuthenticated &&
+      hasHydrated &&
+      referralHydrated &&
+      referralsEnabled &&
+      pendingReferralCode &&
+      !landingDismissed &&
+      !showingInvite,
+  );
+
   // Push (B4): navega para o destino da notificação somente depois de a
   // navegação autenticada estar pronta e registra POST /push/opened.
   useEffect(() => {
@@ -321,6 +340,15 @@ export function RootNavigator(): React.JSX.Element {
           if (Platform.OS === 'web' && typeof window !== 'undefined')
             window.history.replaceState({}, '', '/');
         }}
+      />
+    );
+  }
+
+  if (showingReferralLanding && pendingReferralCode) {
+    return (
+      <ReferralLandingScreen
+        code={pendingReferralCode}
+        onContinue={() => setLandingDismissed(true)}
       />
     );
   }
