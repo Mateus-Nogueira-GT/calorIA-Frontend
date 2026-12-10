@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -329,6 +328,7 @@ function describeSubmitError(error: unknown): string {
   return 'Não foi possível salvar seu perfil. Tente novamente.';
 }
 
+const SESSION_EXPIRED = 'Sua sessão expirou. Entre de novo para terminar o cadastro.';
 const COUPON_REFUSAL_SUFFIX = ' Me manda outro cupom ou toque em "Seguir sem cupom".';
 const COUPON_INVALID =
   'Esse cupom não parece certo. Me manda os 6 caracteres do cupom ou toque em "Seguir sem cupom".';
@@ -733,11 +733,22 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
     ]);
   }
 
+  /**
+   * A sessão acabou no meio do envio (401 com refresh recusado → clearToken).
+   * Nada troca a tela sozinho: o cadastro ficava parado sem sessão. Avisa e
+   * volta ao login do stack de auth (o cupom do link segue a regra do store).
+   */
+  function sessionExpired() {
+    showAlert('Sessão expirada', SESSION_EXPIRED);
+    navigation.reset({ index: 1, routes: [{ name: 'Welcome' }, { name: 'Login' }] });
+  }
+
   async function submitProfile(finalAnswers: Partial<Record<Step, string>>) {
     // As opções somem via `!submitting`, mas isso depende do re-render — um
     // toque duplo real dispara duas chamadas.
     if (submitting) return;
     setSubmitting(true);
+    let sessionOwner: string | null = null;
     try {
       const payload: ProfileSetupPayload = {
         name: finalAnswers.name ?? user?.name ?? '',
@@ -759,12 +770,19 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
       // Dono da sessão no início do envio: depois de cada await, só segue se
       // a sessão ainda for dele (o interceptor pode tê-la encerrado num 401).
       const ownerId = currentSessionUserId();
-      if (!ownerId) return;
+      if (!ownerId) {
+        sessionExpired();
+        return;
+      }
+      sessionOwner = ownerId;
       const sessionAlive = () => currentSessionUserId() === ownerId;
 
       // O interceptor autentica esta chamada com pendingAuth.token.
       await authService.profileSetup(payload);
-      if (!sessionAlive()) return;
+      if (!sessionAlive()) {
+        sessionExpired();
+        return;
+      }
       setProfilePreferences({
         goal: (finalAnswers.goal as 'lose_weight' | 'gain_muscle' | 'maintain' | 'health') ?? null,
         coachPersonality: (finalAnswers.personality as 'motivational' | 'direct' | 'empathetic' | 'scientific') ?? null,
@@ -775,7 +793,10 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
       // redeemCoupon não lança.
       if (finalAnswers.coupon) {
         await redeemCoupon(finalAnswers.coupon, ownerId, sessionAlive);
-        if (!sessionAlive()) return;
+        if (!sessionAlive()) {
+          sessionExpired();
+          return;
+        }
       }
 
       // Autentica só DEPOIS do perfil salvo: setToken troca a árvore de
@@ -798,7 +819,13 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
       // Segue no onboarding: tocar de novo na última opção reenvia.
       // A mensagem do backend era descartada — o usuário via "tente novamente"
       // sem saber o que corrigir, e repetia o mesmo erro.
-      Alert.alert('Erro', describeSubmitError(error));
+      // 401 que encerrou a sessão: "tente de novo" não adianta, volta ao login.
+      if (sessionOwner && currentSessionUserId() !== sessionOwner) {
+        sessionExpired();
+        return;
+      }
+      // showAlert: Alert.alert é no-op na web e o erro sumia no navegador.
+      showAlert('Erro', describeSubmitError(error));
     } finally {
       setSubmitting(false);
     }

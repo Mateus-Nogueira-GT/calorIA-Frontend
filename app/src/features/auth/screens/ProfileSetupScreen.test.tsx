@@ -33,6 +33,7 @@ jest.mock('@shared/services/referrals.service', () => ({
   },
 }));
 const mockShowAlert = jest.fn();
+const mockNavigation = { reset: jest.fn(), navigate: jest.fn() };
 jest.mock('@shared/utils/show-alert', () => ({
   showAlert: (...args: unknown[]) => mockShowAlert(...args),
 }));
@@ -299,7 +300,7 @@ describe('ProfileSetupScreen', () => {
     });
   });
 
-  it('mostra a causa real quando o backend explica o erro', async () => {
+  it('mostra a causa real quando o backend explica o erro (helper web-safe)', async () => {
     const spy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     mockProfileSetup.mockRejectedValue({
       response: { data: { message: 'Altura deve ser um número' } },
@@ -309,8 +310,11 @@ describe('ProfileSetupScreen', () => {
       render(<ProfileSetupScreen navigation={{} as never} route={{} as never} />),
     );
 
-    await waitFor(() => expect(spy).toHaveBeenCalled());
-    expect(spy.mock.calls[0]![1]).toContain('Altura deve ser um número');
+    await waitFor(() => expect(mockShowAlert).toHaveBeenCalled());
+    expect(mockShowAlert.mock.calls[0]![0]).toBe('Erro');
+    expect(mockShowAlert.mock.calls[0]![1]).toContain('Altura deve ser um número');
+    // Alert.alert é no-op no react-native-web: o erro sumia no navegador.
+    expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();
   });
 
@@ -339,7 +343,7 @@ describe('ProfileSetupScreen', () => {
     const utils = render(<ProfileSetupScreen navigation={{} as never} route={{} as never} />);
 
     await completeOnboarding(utils);
-    await waitFor(() => expect(spy).toHaveBeenCalled());
+    await waitFor(() => expect(mockShowAlert).toHaveBeenCalledWith('Erro', expect.any(String)));
 
     // Toca de novo na última opção: é assim que o usuário reenvia.
     fireEvent.press(utils.getAllByText('Neutro').at(-1)!);
@@ -708,7 +712,15 @@ describe('ProfileSetupScreen', () => {
     const INVALID_COUPON =
       'Esse cupom não parece certo. Me manda os 6 caracteres do cupom ou toque em "Seguir sem cupom".';
     const renderScreen = () =>
-      render(<ProfileSetupScreen navigation={{} as never} route={{} as never} />);
+      render(<ProfileSetupScreen navigation={mockNavigation as never} route={{} as never} />);
+    const EXPIRED = 'Sua sessão expirou. Entre de novo para terminar o cadastro.';
+    const expectBackToLogin = () => {
+      expect(mockShowAlert).toHaveBeenCalledWith('Sessão expirada', EXPIRED);
+      expect(mockNavigation.reset).toHaveBeenCalledWith({
+        index: 1,
+        routes: [{ name: 'Welcome' }, { name: 'Login' }],
+      });
+    };
     const enable = () => mockReferralConfig.mockResolvedValue({ enabled: true, rewardCredits: 15 });
 
     it('com a chave desligada, envia o perfil logo depois do gênero, sem pergunta de cupom', async () => {
@@ -1040,8 +1052,10 @@ describe('ProfileSetupScreen', () => {
       expect(mockSetToken).not.toHaveBeenCalled();
       expect(mockSetProfileComplete).not.toHaveBeenCalled();
       expect(useReferralStore.getState().retry).toBeNull();
-      // Sem "Seu cadastro foi concluído" para quem acabou de perder a sessão.
-      expect(mockShowAlert).not.toHaveBeenCalled();
+      // Sem "Seu cadastro foi concluído": avisa que a sessão expirou e volta ao login.
+      await waitFor(() => expect(mockNavigation.reset).toHaveBeenCalled());
+      expectBackToLogin();
+      expect(mockShowAlert).toHaveBeenCalledTimes(1);
     });
 
     it('sessão encerrada enquanto o perfil salvava: não resgata nem autentica', async () => {
@@ -1060,6 +1074,26 @@ describe('ProfileSetupScreen', () => {
       expect(mockReferralRedeem).not.toHaveBeenCalled();
       expect(mockSetToken).not.toHaveBeenCalled();
       expect(mockSetProfileComplete).not.toHaveBeenCalled();
+      await waitFor(() => expect(mockNavigation.reset).toHaveBeenCalled());
+      expectBackToLogin();
+    });
+
+    it('401 que encerra a sessão ao salvar o perfil: volta ao login em vez do "Erro"', async () => {
+      enable();
+      useReferralStore.setState({ code: 'K7MX3P' });
+      mockProfileSetup.mockImplementation(async () => {
+        Object.assign(mockAuthState, { pendingAuth: null, token: null, user: null });
+        throw { response: { status: 401 } };
+      });
+      const utils = renderScreen();
+      await completeOnboarding(utils, { total: 11 });
+
+      fireEvent.press(await utils.findByText('Usar K7MX3P'));
+      await waitFor(() => expect(mockNavigation.reset).toHaveBeenCalled());
+      expectBackToLogin();
+      expect(mockShowAlert).not.toHaveBeenCalledWith('Erro', expect.anything());
+      expect(mockReferralRedeem).not.toHaveBeenCalled();
+      expect(mockSetToken).not.toHaveBeenCalled();
     });
 
     it('refresh durante o resgate: autentica com os tokens NOVOS de pendingAuth', async () => {
