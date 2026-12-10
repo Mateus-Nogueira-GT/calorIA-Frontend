@@ -314,6 +314,9 @@ export async function resetSubscriptionSchema(db: postgres.Sql) {
     env.SUBSCRIPTIONS_ENABLED = true
     await subscribe({ credits: null, unlimited: true })
     await handleAsaasEvent(f, payment('PAYMENT_CONFIRMED'))
+    // O pagamento de exemplo vence em data fixa (paid_until 2026-12-10): o
+    // período pago precisa estar no futuro em relação ao relógio de hoje.
+    await db`UPDATE subscriptions SET paid_until = now() + interval '1 day' WHERE user_id=${user}`
     const op = (key: string) =>
       runCreditOperation(
         f,
