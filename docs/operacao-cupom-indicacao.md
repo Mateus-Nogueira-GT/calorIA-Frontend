@@ -17,7 +17,7 @@ O backend sai **desligado** (`REFERRALS_ENABLED=false`).
 | `GET /referrals/me` | usuário (JWT) | código, link, texto de compartilhar, teto, totais e lista de indicados |
 | `POST /referrals/check` | usuário (JWT) | valida um código antes de resgatar (10 req/min) |
 | `POST /referrals/redeem` | usuário (JWT) | resgata o código e concede os créditos (10 req/min) |
-| `GET /admin/referrals` | admin | lista indicações: `?q=` (cupom exato, ou trecho do e-mail/nome), `?limit=` (padrão 100, máx. 200), `?offset=`; devolve `{ items, hasMore }` |
+| `GET /admin/referrals` | admin | lista indicações: `?q=` (cupom exato, ou trecho do e-mail/nome), `?limit=` (padrão 100, máx. 200), `?offset=` (0 a 100000); devolve `{ items, hasMore }` |
 | `POST /admin/referrals/:userId/disable` | admin | desativa o código do usuário |
 | `POST /admin/referrals/:userId/enable` | admin | reativa o código |
 
@@ -44,7 +44,10 @@ Tudo some com a chave desligada (`GET /referrals/config` com `enabled:false`).
   falhar por rede, 5xx, 429 ou 401, o app tenta de novo em silêncio na próxima
   abertura. Sucesso ou recusa (400/409/410/422) encerram. O resgate é idempotente
   (repetir devolve `granted:false`). Se a sessão acabar durante o envio (401 com
-  refresh recusado), o app não restaura a sessão e o logout apaga a tentativa.
+  refresh recusado), o app não restaura a sessão: avisa "Sua sessão expirou. Entre de
+  novo." (ou "… para terminar o cadastro." se o perfil não chegou a ser salvo) e volta
+  ao login. A tentativa **sobrevive ao logout**: ela é de uma conta só e só é
+  reenviada quando essa mesma conta entra de novo; o logout apaga só o cupom do link.
 - **Indique e ganhe:** tela com o código, compartilhar e a lista de indicados,
   aberta pelo Perfil e pela tela de Créditos. O push "Ana entrou pelo seu cupom"
   abre essa tela só se a chave estiver ligada (push antigo com a chave desligada é

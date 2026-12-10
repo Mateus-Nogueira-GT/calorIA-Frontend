@@ -329,6 +329,8 @@ function describeSubmitError(error: unknown): string {
 }
 
 const SESSION_EXPIRED = 'Sua sessão expirou. Entre de novo para terminar o cadastro.';
+/** O perfil já foi salvo: falta só entrar de novo. */
+const SESSION_EXPIRED_SAVED = 'Sua sessão expirou. Entre de novo.';
 const COUPON_REFUSAL_SUFFIX = ' Me manda outro cupom ou toque em "Seguir sem cupom".';
 const COUPON_INVALID =
   'Esse cupom não parece certo. Me manda os 6 caracteres do cupom ou toque em "Seguir sem cupom".';
@@ -455,6 +457,13 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
   // toques na hora; o state esconde as opções no próximo render.
   const [coachTyping, setCoachTyping] = useState(false);
   const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     // Mesmo cache do useReferralsEnabled: o cadastro faz uma chamada só.
@@ -500,7 +509,15 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
     const check = validateStep(step, value);
     if (!check.ok) {
       // Cupom inválido: a saída "Seguir sem cupom" fica sempre à mão.
-      if (step === 'coupon') setCouponOptions([SKIP_COUPON_OPTION]);
+      // Com o cupom do link, "Usar X" continua à mão.
+      if (step === 'coupon') {
+        const linkCode = useReferralStore.getState().code;
+        setCouponOptions(
+          linkCode
+            ? [{ value: linkCode, emoji: '🎟️', title: `Usar ${linkCode}`, description: '' }, SKIP_COUPON_OPTION]
+            : [SKIP_COUPON_OPTION],
+        );
+      }
       retry(step, displayText, check.reason);
       return;
     }
@@ -738,8 +755,8 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
    * Nada troca a tela sozinho: o cadastro ficava parado sem sessão. Avisa e
    * volta ao login do stack de auth (o cupom do link segue a regra do store).
    */
-  function sessionExpired() {
-    showAlert('Sessão expirada', SESSION_EXPIRED);
+  function sessionExpired(profileSaved: boolean) {
+    showAlert('Sessão expirada', profileSaved ? SESSION_EXPIRED_SAVED : SESSION_EXPIRED);
     navigation.reset({ index: 1, routes: [{ name: 'Welcome' }, { name: 'Login' }] });
   }
 
@@ -771,7 +788,7 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
       // a sessão ainda for dele (o interceptor pode tê-la encerrado num 401).
       const ownerId = currentSessionUserId();
       if (!ownerId) {
-        sessionExpired();
+        sessionExpired(false);
         return;
       }
       sessionOwner = ownerId;
@@ -780,7 +797,7 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
       // O interceptor autentica esta chamada com pendingAuth.token.
       await authService.profileSetup(payload);
       if (!sessionAlive()) {
-        sessionExpired();
+        sessionExpired(true);
         return;
       }
       setProfilePreferences({
@@ -794,7 +811,7 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
       if (finalAnswers.coupon) {
         await redeemCoupon(finalAnswers.coupon, ownerId, sessionAlive);
         if (!sessionAlive()) {
-          sessionExpired();
+          sessionExpired(true);
           return;
         }
       }
@@ -821,13 +838,14 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
       // sem saber o que corrigir, e repetia o mesmo erro.
       // 401 que encerrou a sessão: "tente de novo" não adianta, volta ao login.
       if (sessionOwner && currentSessionUserId() !== sessionOwner) {
-        sessionExpired();
+        sessionExpired(false);
         return;
       }
       // showAlert: Alert.alert é no-op na web e o erro sumia no navegador.
       showAlert('Erro', describeSubmitError(error));
     } finally {
-      setSubmitting(false);
+      // Depois do reset para o login a tela já desmontou.
+      if (mountedRef.current) setSubmitting(false);
     }
   }
 

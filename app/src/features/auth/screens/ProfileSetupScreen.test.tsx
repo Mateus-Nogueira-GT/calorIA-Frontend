@@ -32,6 +32,20 @@ jest.mock('@shared/services/referrals.service', () => ({
     redeem: (...args: unknown[]) => mockReferralRedeem(...args),
   },
 }));
+/**
+ * React 19 não avisa de setState depois de desmontar. Para ver se a tela ainda
+ * mexe no estado depois do reset da navegação, o useState pode ser embrulhado
+ * por teste (null = o real, sem custo para os outros testes).
+ */
+let mockUseStateWrap: ((initial: unknown) => unknown) | null = null;
+jest.mock('react', () => {
+  const actual = jest.requireActual('react');
+  return {
+    ...actual,
+    useState: (initial: unknown) =>
+      mockUseStateWrap ? mockUseStateWrap(initial) : actual.useState(initial),
+  };
+});
 const mockShowAlert = jest.fn();
 const mockNavigation = { reset: jest.fn(), navigate: jest.fn() };
 jest.mock('@shared/utils/show-alert', () => ({
@@ -714,8 +728,9 @@ describe('ProfileSetupScreen', () => {
     const renderScreen = () =>
       render(<ProfileSetupScreen navigation={mockNavigation as never} route={{} as never} />);
     const EXPIRED = 'Sua sessão expirou. Entre de novo para terminar o cadastro.';
-    const expectBackToLogin = () => {
-      expect(mockShowAlert).toHaveBeenCalledWith('Sessão expirada', EXPIRED);
+    const EXPIRED_SAVED = 'Sua sessão expirou. Entre de novo.';
+    const expectBackToLogin = (message = EXPIRED) => {
+      expect(mockShowAlert).toHaveBeenCalledWith('Sessão expirada', message);
       expect(mockNavigation.reset).toHaveBeenCalledWith({
         index: 1,
         routes: [{ name: 'Welcome' }, { name: 'Login' }],
@@ -1037,9 +1052,10 @@ describe('ProfileSetupScreen', () => {
       enable();
       useReferralStore.setState({ code: 'K7MX3P' });
       mockReferralRedeem.mockImplementation(async () => {
-        // O interceptor: refresh recusado → clearToken (apaga sessão e cupom).
+        // O interceptor: refresh recusado → clearToken (apaga a sessão e o
+        // cupom do link; a nova tentativa é da conta e fica).
         Object.assign(mockAuthState, { pendingAuth: null, token: null, user: null });
-        useReferralStore.setState({ code: null, retry: null });
+        useReferralStore.setState({ code: null });
         throw { response: { status: 401 } };
       });
       const utils = renderScreen();
@@ -1051,10 +1067,11 @@ describe('ProfileSetupScreen', () => {
       await waitFor(() => expect(utils.queryByLabelText('Coach IA esta digitando')).toBeNull());
       expect(mockSetToken).not.toHaveBeenCalled();
       expect(mockSetProfileComplete).not.toHaveBeenCalled();
-      expect(useReferralStore.getState().retry).toBeNull();
-      // Sem "Seu cadastro foi concluído": avisa que a sessão expirou e volta ao login.
+      // O cupom confirmado não se perde: reenviado no próximo login da conta.
+      expect(useReferralStore.getState().retry).toEqual({ code: 'K7MX3P', userId: '1' });
+      // Sem "Seu cadastro foi concluído": o perfil já foi salvo, então só "entre de novo".
       await waitFor(() => expect(mockNavigation.reset).toHaveBeenCalled());
-      expectBackToLogin();
+      expectBackToLogin(EXPIRED_SAVED);
       expect(mockShowAlert).toHaveBeenCalledTimes(1);
     });
 
@@ -1075,7 +1092,8 @@ describe('ProfileSetupScreen', () => {
       expect(mockSetToken).not.toHaveBeenCalled();
       expect(mockSetProfileComplete).not.toHaveBeenCalled();
       await waitFor(() => expect(mockNavigation.reset).toHaveBeenCalled());
-      expectBackToLogin();
+      // profileSetup respondeu: o perfil está salvo.
+      expectBackToLogin(EXPIRED_SAVED);
     });
 
     it('401 que encerra a sessão ao salvar o perfil: volta ao login em vez do "Erro"', async () => {
@@ -1125,6 +1143,63 @@ describe('ProfileSetupScreen', () => {
       fireEvent.press(await utils.findByText('Usar K7MX3P'));
       await waitFor(() => expect(mockSetProfileComplete).toHaveBeenCalledWith(true));
       expect(mockShowAlert).toHaveBeenCalledWith('Cupom', message);
+    });
+
+    it('texto inválido com cupom do link: o re-pedido mantém "Usar X" além de "Seguir sem cupom"', async () => {
+      enable();
+      useReferralStore.setState({ code: 'K7MX3P' });
+      const utils = renderScreen();
+      await completeOnboarding(utils, { total: 11 });
+      await utils.findByText('Usar K7MX3P');
+
+      fireEvent.changeText(utils.getByPlaceholderText('Digite aqui...'), 'x'.repeat(40));
+      fireEvent.press(utils.getByTestId('send-btn'));
+
+      await waitFor(() => expect(lastCoachMessage(utils)).toBe(INVALID_COUPON));
+      expect(utils.getByText('Seguir sem cupom')).toBeTruthy();
+      fireEvent.press(utils.getByText('Usar K7MX3P'));
+      await waitFor(() => expect(mockReferralRedeem).toHaveBeenCalledWith('K7MX3P'));
+      expect(mockReferralCheck).toHaveBeenCalledWith('K7MX3P');
+    });
+
+    it('sessão expirada: não atualiza estado depois do reset (tela desmontada)', async () => {
+      enable();
+      useReferralStore.setState({ code: 'K7MX3P' });
+      // React 19 não avisa de setState depois de desmontar: registra à mão.
+      let unmounted = false;
+      const lateUpdates: unknown[] = [];
+      const realUseState = jest.requireActual('react').useState as typeof React.useState;
+      mockUseStateWrap = (initial: unknown) => {
+        const [value, set] = realUseState(initial);
+        return [
+          value,
+          (next: unknown) => {
+            if (unmounted) lateUpdates.push(next);
+            set(next as never);
+          },
+        ];
+      };
+      let utils!: ReturnType<typeof render>;
+      mockNavigation.reset.mockImplementation(() => {
+        // Trocar a rota desmonta o ProfileSetup.
+        utils.unmount();
+        unmounted = true;
+      });
+      mockProfileSetup.mockImplementation(async () => {
+        Object.assign(mockAuthState, { pendingAuth: null, token: null, user: null });
+        throw { response: { status: 401 } };
+      });
+      try {
+        utils = renderScreen();
+        await completeOnboarding(utils, { total: 11 });
+        fireEvent.press(await utils.findByText('Usar K7MX3P'));
+        await waitFor(() => expect(mockNavigation.reset).toHaveBeenCalled());
+        await act(async () => {});
+        expect(lateUpdates).toEqual([]);
+      } finally {
+        mockUseStateWrap = null;
+        mockNavigation.reset.mockReset();
+      }
     });
   });
 });

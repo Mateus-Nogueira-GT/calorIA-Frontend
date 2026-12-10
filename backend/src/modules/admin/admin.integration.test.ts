@@ -539,6 +539,10 @@ if (url && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
       expect(new Set(all).size).toBe(3)
       expect((await get('/referrals?offset=-1')).statusCode).toBe(400)
       expect((await get('/referrals?offset=1.5')).statusCode).toBe(400)
+      // Sem teto, 1e21 chegava ao Postgres e virava 500.
+      expect((await get('/referrals?offset=1e21')).statusCode).toBe(400)
+      expect((await get('/referrals?offset=100001')).statusCode).toBe(400)
+      expect((await get('/referrals?offset=100000')).statusCode).toBe(200)
     })
 
     it('desativar bloqueia o próximo resgate (410), mantém créditos já dados e reativar volta a aceitar', async () => {
