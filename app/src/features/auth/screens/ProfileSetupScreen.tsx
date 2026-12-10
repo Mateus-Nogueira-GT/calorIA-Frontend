@@ -17,6 +17,7 @@ import {
   referralsService,
 } from '@shared/services/referrals.service';
 import { useReferralStore } from '@features/referrals/store';
+import { showAlert } from '@shared/utils/show-alert';
 import { loadReferralsEnabled } from '@features/referrals/useReferralsEnabled';
 import { TypingIndicator } from '@features/coach/components/TypingIndicator';
 import { Text, screenShellStyle } from '@shared/components';
@@ -350,33 +351,53 @@ function couponQuestion(pending: string | null): { text: string; options: Option
   };
 }
 
-/** Sem resposta, 5xx ou 429: vale tentar de novo mais tarde. */
-function isRetryable(status: number | undefined): boolean {
-  return status === undefined || status >= 500 || status === 429;
+/** Recusas definitivas do servidor: a nova tentativa não adianta. */
+const COUPON_FINAL_STATUSES = [400, 409, 410, 422];
+
+/**
+ * Dono da sessão atual, lido do store (não do closure do render): depois de
+ * cada await o interceptor pode ter encerrado a sessão (401 com refresh
+ * recusado) ou renovado os tokens do onboarding (setPendingAuth).
+ */
+function currentSessionUserId(): string | null {
+  const s = useAuthStore.getState();
+  if (s.pendingAuth) return s.pendingAuth.user.id;
+  return s.token && s.user ? s.user.id : null;
 }
 
 /**
  * Resgata depois do perfil salvo. Nunca lança: falha no cupom não impede
- * concluir o cadastro. O cupom do link sempre sai do store aqui. Sem rede,
- * 5xx ou 429, o código confirmado vira nova tentativa só deste usuário;
- * qualquer outra resposta descarta.
+ * concluir o cadastro. O cupom do link sempre sai do store aqui.
+ *
+ * A nova tentativa (só deste usuário) é gravada ANTES do resgate: fechar o app
+ * com a chamada em voo não perde o cupom confirmado (o resgate no servidor é
+ * idempotente; repetir devolve granted:false). Sai em resultado definitivo
+ * (sucesso ou 400/409/410/422) e fica nos demais (rede, 5xx, 429, 401).
  */
 async function redeemCoupon(code: string, userId: string | null): Promise<void> {
   const { setCode, setRetry } = useReferralStore.getState();
   setCode(null);
+  const retryCode = normalizeReferralCode(code);
+  const entry = retryCode && userId ? { code: retryCode, userId } : null;
+  setRetry(entry);
+  // Só apaga se ainda for a mesma: o fim da sessão (clearToken) já limpou, e
+  // "manter" nunca reescreve.
+  const clearIfSame = () => {
+    const current = useReferralStore.getState().retry;
+    if (current && entry && current.code === entry.code && current.userId === entry.userId) {
+      useReferralStore.getState().setRetry(null);
+    }
+  };
   try {
     await referralsService.redeem(code);
-    setRetry(null);
+    clearIfSame();
   } catch (error) {
     const status = errorStatus(error);
-    // Só um código bem formado fica guardado (texto livre como "não tenho"
-    // também chega aqui quando a checagem falhou sem resposta).
-    const retryCode = normalizeReferralCode(code);
-    setRetry(isRetryable(status) && retryCode && userId ? { code: retryCode, userId } : null);
+    if (COUPON_FINAL_STATUSES.includes(status ?? 0)) clearIfSame();
     if (COUPON_REFUSED_STATUSES.includes(status ?? 0)) {
-      Alert.alert('Cupom', referralErrorMessage(error) ?? COUPON_NOT_APPLIED);
+      showAlert('Cupom', referralErrorMessage(error) ?? COUPON_NOT_APPLIED);
     } else {
-      Alert.alert('Cupom', COUPON_NOT_APPLIED);
+      showAlert('Cupom', COUPON_NOT_APPLIED);
     }
   }
 }
@@ -391,7 +412,6 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
   const setToken = useAuthStore((s) => s.setToken);
   const setProfilePreferences = useAuthStore((s) => s.setProfilePreferences);
   const setProfileComplete = useAuthStore((s) => s.setProfileComplete);
-  const pendingAuth = useAuthStore((s) => s.pendingAuth);
   const user = useAuthStore((s) => s.user);
 
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
@@ -722,8 +742,15 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
         age: Number(finalAnswers.age),
         activityLevel: finalAnswers.activity as ProfileSetupPayload['activityLevel'],
       };
+      // Dono da sessão no início do envio: depois de cada await, só segue se
+      // a sessão ainda for dele (o interceptor pode tê-la encerrado num 401).
+      const ownerId = currentSessionUserId();
+      if (!ownerId) return;
+      const sessionAlive = () => currentSessionUserId() === ownerId;
+
       // O interceptor autentica esta chamada com pendingAuth.token.
       await authService.profileSetup(payload);
+      if (!sessionAlive()) return;
       setProfilePreferences({
         goal: (finalAnswers.goal as 'lose_weight' | 'gain_muscle' | 'maintain' | 'health') ?? null,
         coachPersonality: (finalAnswers.personality as 'motivational' | 'direct' | 'empathetic' | 'scientific') ?? null,
@@ -732,14 +759,20 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
       // Antes do setToken: o resgate usa o mesmo `api`, ainda autenticado por
       // pendingAuth.token, e o servidor só aceita depois do perfil salvo.
       // redeemCoupon não lança.
-      if (finalAnswers.coupon) await redeemCoupon(finalAnswers.coupon, pendingAuth?.user.id ?? user?.id ?? null);
+      if (finalAnswers.coupon) {
+        await redeemCoupon(finalAnswers.coupon, ownerId);
+        if (!sessionAlive()) return;
+      }
 
       // Autentica só DEPOIS do perfil salvo: setToken troca a árvore de
       // navegação na hora, e o dashboard busca as metas ao montar. Antes,
       // ele montava com o request em voo (metas zeradas) e uma falha aqui
       // deixava a conta autenticada sem altura/peso/objetivo.
-      if (pendingAuth) {
-        setToken(pendingAuth.token, pendingAuth.user, pendingAuth.refreshToken);
+      // Sempre os tokens ATUAIS: um refresh durante o envio troca pendingAuth,
+      // e os capturados no render já foram substituídos no servidor.
+      const current = useAuthStore.getState().pendingAuth;
+      if (current) {
+        setToken(current.token, current.user, current.refreshToken);
       }
 
       // R6: esta tela também recebe quem JÁ tem sessão e só não terminou o

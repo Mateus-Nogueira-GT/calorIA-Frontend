@@ -32,16 +32,32 @@ jest.mock('@shared/services/referrals.service', () => ({
     redeem: (...args: unknown[]) => mockReferralRedeem(...args),
   },
 }));
-jest.mock('@features/auth/store', () => ({
-  useAuthStore: (sel: (s: Record<string, unknown>) => unknown) =>
-    sel({
-      setToken: mockSetToken,
-      setProfilePreferences: mockSetProfilePreferences,
-      setProfileComplete: mockSetProfileComplete,
-      pendingAuth,
-      user: pendingAuth.user,
-    }),
+const mockShowAlert = jest.fn();
+jest.mock('@shared/utils/show-alert', () => ({
+  showAlert: (...args: unknown[]) => mockShowAlert(...args),
 }));
+/**
+ * Sessão falsa, lida pelo seletor E por getState(): os testes trocam
+ * pendingAuth/token/user no meio do envio (refresh ou fim de sessão).
+ */
+const mockAuthState: Record<string, unknown> = {};
+function resetMockAuthState() {
+  for (const key of Object.keys(mockAuthState)) delete mockAuthState[key];
+  Object.assign(mockAuthState, {
+    setToken: mockSetToken,
+    setProfilePreferences: mockSetProfilePreferences,
+    setProfileComplete: mockSetProfileComplete,
+    pendingAuth,
+    token: null,
+    user: null,
+  });
+}
+resetMockAuthState();
+jest.mock('@features/auth/store', () => {
+  const useAuthStore = (sel: (s: Record<string, unknown>) => unknown) => sel(mockAuthState);
+  useAuthStore.getState = () => mockAuthState;
+  return { useAuthStore };
+});
 
 /** Percorre os 10 passos do onboarding até disparar o envio do perfil. */
 async function completeOnboarding(
@@ -149,6 +165,7 @@ function chatData(utils: ReturnType<typeof render>) {
 describe('ProfileSetupScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    resetMockAuthState();
     mockProfileSetup.mockResolvedValue({ success: true });
     mockReferralConfig.mockResolvedValue({ enabled: false, rewardCredits: 15 });
     mockReferralCheck.mockImplementation(async (code: string) => ({ valid: true, code }));
@@ -810,7 +827,9 @@ describe('ProfileSetupScreen', () => {
       // Só o próprio usuário pode ter o cupom reenviado; o código do link some.
       expect(useReferralStore.getState().code).toBeNull();
       expect(useReferralStore.getState().retry).toEqual({ code: 'K7MX3P', userId: '1' });
-      expect(spy.mock.calls.some((c) => c[1] === 'Não deu para aplicar o cupom agora. Seu cadastro foi concluído.')).toBe(true);
+      // Aviso pelo helper que funciona na web (Alert.alert é no-op no react-native-web).
+      expect(mockShowAlert).toHaveBeenCalledWith('Cupom', 'Não deu para aplicar o cupom agora. Seu cadastro foi concluído.');
+      expect(spy).not.toHaveBeenCalled();
       spy.mockRestore();
     });
 
@@ -836,7 +855,11 @@ describe('ProfileSetupScreen', () => {
       ['429', { response: { status: 429 } }, { code: 'K7MX3P', userId: '1' }],
       ['503', { response: { status: 503 } }, { code: 'K7MX3P', userId: '1' }],
       ['400', { response: { status: 400 } }, null],
-      ['401', { response: { status: 401 } }, null],
+      // 401 sem fim de sessão (o refresh caiu por rede): a nova tentativa fica.
+      ['401', { response: { status: 401 } }, { code: 'K7MX3P', userId: '1' }],
+      ['409', { response: { status: 409 } }, null],
+      ['410', { response: { status: 410 } }, null],
+      ['422', { response: { status: 422 } }, null],
     ])('resgate com erro %s define a nova tentativa só quando dá para tentar de novo', async (_n, error, expected) => {
       enable();
       useReferralStore.setState({ code: 'K7MX3P', retry: { code: 'OLD222', userId: '1' } });
@@ -920,6 +943,101 @@ describe('ProfileSetupScreen', () => {
       expect(mockReferralCheck).toHaveBeenCalledTimes(1);
       expect(mockProfileSetup).toHaveBeenCalledTimes(1);
       expect(mockReferralRedeem).toHaveBeenCalledTimes(1);
+    });
+
+    it('grava a nova tentativa ANTES do resgate responder (fechar o app no meio não perde o cupom)', async () => {
+      enable();
+      useReferralStore.setState({ code: 'K7MX3P' });
+      let retryDuringRedeem: unknown = 'not-called';
+      let resolveRedeem!: (v: unknown) => void;
+      mockReferralRedeem.mockImplementation(() => {
+        retryDuringRedeem = useReferralStore.getState().retry;
+        return new Promise((resolve) => {
+          resolveRedeem = resolve;
+        });
+      });
+      const utils = renderScreen();
+      await completeOnboarding(utils, { total: 11 });
+
+      fireEvent.press(await utils.findByText('Usar K7MX3P'));
+      await waitFor(() => expect(mockReferralRedeem).toHaveBeenCalled());
+      expect(retryDuringRedeem).toEqual({ code: 'K7MX3P', userId: '1' });
+      expect(useReferralStore.getState().retry).toEqual({ code: 'K7MX3P', userId: '1' });
+      expect(mockSetToken).not.toHaveBeenCalled();
+
+      await act(async () => resolveRedeem({ granted: true }));
+      await waitFor(() => expect(mockSetProfileComplete).toHaveBeenCalledWith(true));
+      expect(useReferralStore.getState().retry).toBeNull();
+    });
+
+    it('401 que encerra a sessão durante o resgate: não restaura a sessão nem recria a tentativa', async () => {
+      enable();
+      useReferralStore.setState({ code: 'K7MX3P' });
+      mockReferralRedeem.mockImplementation(async () => {
+        // O interceptor: refresh recusado → clearToken (apaga sessão e cupom).
+        Object.assign(mockAuthState, { pendingAuth: null, token: null, user: null });
+        useReferralStore.setState({ code: null, retry: null });
+        throw { response: { status: 401 } };
+      });
+      const utils = renderScreen();
+      await completeOnboarding(utils, { total: 11 });
+
+      fireEvent.press(await utils.findByText('Usar K7MX3P'));
+      await waitFor(() => expect(mockReferralRedeem).toHaveBeenCalled());
+      await act(async () => {});
+      await waitFor(() => expect(utils.queryByLabelText('Coach IA esta digitando')).toBeNull());
+      expect(mockSetToken).not.toHaveBeenCalled();
+      expect(mockSetProfileComplete).not.toHaveBeenCalled();
+      expect(useReferralStore.getState().retry).toBeNull();
+    });
+
+    it('sessão encerrada enquanto o perfil salvava: não resgata nem autentica', async () => {
+      enable();
+      useReferralStore.setState({ code: 'K7MX3P' });
+      mockProfileSetup.mockImplementation(async () => {
+        Object.assign(mockAuthState, { pendingAuth: null, token: null, user: null });
+        return { success: true };
+      });
+      const utils = renderScreen();
+      await completeOnboarding(utils, { total: 11 });
+
+      fireEvent.press(await utils.findByText('Usar K7MX3P'));
+      await waitFor(() => expect(mockProfileSetup).toHaveBeenCalled());
+      await act(async () => {});
+      expect(mockReferralRedeem).not.toHaveBeenCalled();
+      expect(mockSetToken).not.toHaveBeenCalled();
+      expect(mockSetProfileComplete).not.toHaveBeenCalled();
+    });
+
+    it('refresh durante o resgate: autentica com os tokens NOVOS de pendingAuth', async () => {
+      enable();
+      useReferralStore.setState({ code: 'K7MX3P' });
+      const renewed = { token: 'new-tok', refreshToken: 'new-refresh', user: pendingAuth.user };
+      mockReferralRedeem.mockImplementation(async () => {
+        // O interceptor renovou a sessão do onboarding (setPendingAuth).
+        mockAuthState.pendingAuth = renewed;
+        return { granted: true };
+      });
+      const utils = renderScreen();
+      await completeOnboarding(utils, { total: 11 });
+
+      fireEvent.press(await utils.findByText('Usar K7MX3P'));
+      await waitFor(() => expect(mockSetProfileComplete).toHaveBeenCalledWith(true));
+      expect(mockSetToken).toHaveBeenCalledTimes(1);
+      expect(mockSetToken).toHaveBeenCalledWith('new-tok', pendingAuth.user, 'new-refresh');
+    });
+
+    it('cupom recusado no resgate (409) avisa pelo helper web-safe com a mensagem do servidor', async () => {
+      enable();
+      useReferralStore.setState({ code: 'K7MX3P' });
+      const message = 'Você já recebeu um bônus de boas-vindas.';
+      mockReferralRedeem.mockRejectedValue({ response: { status: 409, data: { message } } });
+      const utils = renderScreen();
+      await completeOnboarding(utils, { total: 11 });
+
+      fireEvent.press(await utils.findByText('Usar K7MX3P'));
+      await waitFor(() => expect(mockSetProfileComplete).toHaveBeenCalledWith(true));
+      expect(mockShowAlert).toHaveBeenCalledWith('Cupom', message);
     });
   });
 });
