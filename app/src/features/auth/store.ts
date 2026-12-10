@@ -10,6 +10,7 @@ import { useFeedStore } from '@features/feed/store';
 import { useChallengesStore } from '@features/challenges/store';
 import { useNotificationsStore } from '@features/notifications/store';
 import { useFriendsStore } from '@features/friends/store';
+import { useReferralStore } from '@features/referrals/store';
 
 interface User {
   id: string;
@@ -230,6 +231,12 @@ export const useAuthStore = create<AuthState>()(
         useChallengesStore.getState().clear();
         useNotificationsStore.getState().clear();
         useFriendsStore.getState().clear();
+        // Cupom: a nova tentativa é sempre da conta que sai. O cupom do link só
+        // some se havia sessão — sem ela, clearToken não é logout e o código
+        // ainda vai ser oferecido no cadastro de quem chegou pelo link.
+        const { token, pendingAuth, isAuthenticated } = get();
+        if (token || pendingAuth || isAuthenticated) useReferralStore.getState().clear();
+        else useReferralStore.getState().setRetry(null);
         clearPreviewQueryOnWeb();
         // preferencesByUser NÃO é limpo: é o que faz as escolhas de onboarding
         // sobreviverem ao logout e ao restart do app.

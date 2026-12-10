@@ -7,9 +7,7 @@ import { useAuthStore } from '@features/auth/store';
 import { useCreditsStore } from '@features/credits/store';
 import { formatCredits } from '@shared/services/credits.service';
 import { colors, spacing } from '@theme';
-
-const APP_STORE_URL = 'https://apps.apple.com/app/id6806420106';
-const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=br.com.caloriaoficial.app';
+import { APP_STORE_URL, PLAY_STORE_URL } from '@shared/constants/stores';
 
 const buttonLabels = {
   openApp: 'Abrir no aplicativo',

@@ -27,4 +27,17 @@ describe('NotificationRow', () => {
     const { getByTestId } = render(<NotificationRow notification={notif(false)} onPress={() => {}} />);
     expect(getByTestId('notification-row').props.accessibilityState.selected).toBe(true);
   });
+
+  it('mostra referral_reward com o texto do servidor e o ator do sistema', () => {
+    const n: AppNotification = {
+      ...notif(false),
+      type: 'referral_reward',
+      actor: { id: 'system', name: 'CalorIA' },
+      message: 'Você ganhou 10 créditos por uma indicação',
+      targetId: null,
+    };
+    const { getByText } = render(<NotificationRow notification={n} onPress={() => {}} />);
+    expect(getByText(/CalorIA/)).toBeTruthy();
+    expect(getByText(/Você ganhou 10 créditos por uma indicação/)).toBeTruthy();
+  });
 });

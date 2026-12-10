@@ -1,18 +1,22 @@
 import React, { useCallback, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Text, screenShellStyle } from '@shared/components';
 import { creditsService, formatCredits, LedgerEntry } from '@shared/services/credits.service';
 import { useAuthStore } from '@features/auth/store';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { RootStackParamList } from '@navigation/types';
 import { colors, spacing } from '@theme';
 import { useCreditsStore } from '../store';
 import { PendingOperations } from '../components/PendingOperations';
 import { BuyCreditsButton } from '../components/BuyCreditsButton';
+import { useReferralsEnabled } from '@features/referrals/useReferralsEnabled';
 import { purchasesService } from '@shared/services/purchases.service';
 
 const buttonLabels = {
   more: 'Ver mais',
+  referral: 'Indique e ganhe',
   reloadHistory: 'Recarregar extrato',
   retry: 'Tentar novamente',
 } as const;
@@ -25,6 +29,8 @@ const ENTRY_LABELS: Record<LedgerEntry['kind'], string> = {
   purchase_reversal: 'Estorno de compra',
   subscription: 'Créditos da assinatura',
   subscription_reversal: 'Estorno da assinatura',
+  referral_bonus: 'Cupom de indicação',
+  referral_reward: 'Indicação de amigo',
 };
 
 export function CreditsScreen(): React.JSX.Element {
@@ -34,6 +40,8 @@ export function CreditsScreen(): React.JSX.Element {
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const referralsEnabled = useReferralsEnabled();
   const generation = useAuthStore((state) => state.sessionGeneration);
   const historyVersion = useRef(0);
   const active = useRef(false);
@@ -125,6 +133,11 @@ export function CreditsScreen(): React.JSX.Element {
         </>
       )}
       {canBuy && <BuyCreditsButton />}
+      {referralsEnabled && (
+        <Button variant="secondary" onPress={() => navigation.navigate('Referral')}>
+          {buttonLabels.referral}
+        </Button>
+      )}
       <PendingOperations />
       <Text variant="heading3">Extrato</Text>
       {historyLoading && <Text>Carregando extrato…</Text>}

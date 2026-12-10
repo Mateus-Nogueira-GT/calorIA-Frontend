@@ -39,6 +39,11 @@ import { HeaderCloseButton } from '@features/credits/components/HeaderCloseButto
 import { AdminScreen } from '@features/admin/screens/AdminScreen';
 import { InviteScreen } from '@features/invites/screens/InviteScreen';
 import { inviteTokenFromURL, useInviteStore } from '@features/invites/store';
+import { referralCodeFromURL, useReferralStore } from '@features/referrals/store';
+import { ReferralScreen } from '@features/referrals/screens/ReferralScreen';
+import { ReferralLandingScreen } from '@features/referrals/screens/ReferralLandingScreen';
+import { useReferralsEnabled } from '@features/referrals/useReferralsEnabled';
+import { usePendingReferralRetry } from '@features/referrals/usePendingReferralRetry';
 
 const RootStack = createNativeStackNavigator<RootStackParamList>();
 const AuthStack = createNativeStackNavigator<AuthStackParamList>();
@@ -139,6 +144,12 @@ export function RootNavigator(): React.JSX.Element {
   const inviteHydrated = useInviteStore((s) => s.hydrated);
   const [inviteAuthRequested, setInviteAuthRequested] = useState(false);
 
+  usePendingReferralRetry();
+  const pendingReferralCode = useReferralStore((s) => s.code);
+  const referralHydrated = useReferralStore((s) => s.hydrated);
+  const referralsEnabled = useReferralsEnabled();
+  const [landingDismissed, setLandingDismissed] = useState(false);
+
   // Push (B4): captura toque em notificação com o app fechado (cold start) ou
   // aberto e guarda até a navegação autenticada montar.
   useEffect(() => {
@@ -166,7 +177,9 @@ export function RootNavigator(): React.JSX.Element {
     };
   }, []);
   useEffect(() => {
-    if (!inviteHydrated) return;
+    // Os dois stores precisam ter reidratado: senão a reidratação tardia
+    // sobrescreve o token/cupom que acabou de chegar pelo link.
+    if (!inviteHydrated || !referralHydrated) return;
     const receive = (url: string) => {
       const token = inviteTokenFromURL(url);
       if (token) {
@@ -174,6 +187,16 @@ export function RootNavigator(): React.JSX.Element {
         setInviteAuthRequested(false);
         if (Platform.OS === 'web' && typeof window !== 'undefined') {
           window.history.replaceState({}, '', '/convite');
+        }
+        return;
+      }
+      const code = referralCodeFromURL(url);
+      if (code) {
+        useReferralStore.getState().setCode(code);
+        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+          const clean = new URL(window.location.href);
+          clean.searchParams.delete('c');
+          window.history.replaceState({}, '', clean.pathname + clean.search + clean.hash);
         }
       }
     };
@@ -184,7 +207,7 @@ export function RootNavigator(): React.JSX.Element {
       });
     const listener = Linking.addEventListener('url', ({ url }) => receive(url));
     return () => listener.remove();
-  }, [inviteHydrated]);
+  }, [inviteHydrated, referralHydrated]);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const currentUserId = useAuthStore((state) => state.user?.id ?? null);
   const hasHydrated = useAuthStore((state) => state.hasHydrated);
@@ -259,6 +282,19 @@ export function RootNavigator(): React.JSX.Element {
 
   const showingInvite = Boolean(pendingInvite && !inviteAuthRequested && hasHydrated);
 
+  // Web sem sessão com cupom de um link: a landing vem antes do cadastro; o
+  // convite de admin tem prioridade e "Continuar no navegador" mantém o cupom.
+  const showingReferralLanding = Boolean(
+    Platform.OS === 'web' &&
+      !isAuthenticated &&
+      hasHydrated &&
+      referralHydrated &&
+      referralsEnabled &&
+      pendingReferralCode &&
+      !landingDismissed &&
+      !showingInvite,
+  );
+
   // Push (B4): navega para o destino da notificação somente depois de a
   // navegação autenticada estar pronta e registra POST /push/opened.
   useEffect(() => {
@@ -276,6 +312,8 @@ export function RootNavigator(): React.JSX.Element {
     const { route, sendId } = tap;
     if (route.name === 'Evolution') {
       navigationRef.navigate('Evolution');
+    } else if (route.name === 'Referral') {
+      navigationRef.navigate('Referral');
     } else if (route.name === 'Scanner') {
       navigationRef.navigate('Scanner', route.params);
     } else {
@@ -306,6 +344,15 @@ export function RootNavigator(): React.JSX.Element {
           if (Platform.OS === 'web' && typeof window !== 'undefined')
             window.history.replaceState({}, '', '/');
         }}
+      />
+    );
+  }
+
+  if (showingReferralLanding && pendingReferralCode) {
+    return (
+      <ReferralLandingScreen
+        code={pendingReferralCode}
+        onContinue={() => setLandingDismissed(true)}
       />
     );
   }
@@ -341,6 +388,11 @@ export function RootNavigator(): React.JSX.Element {
             name="Admin"
             component={AdminScreen}
             options={{ headerShown: true, title: 'Administração' }}
+          />
+          <RootStack.Screen
+            name="Referral"
+            component={ReferralScreen}
+            options={{ headerShown: true, title: 'Indique e ganhe' }}
           />
           <RootStack.Screen
             name="ProfileGoals"

@@ -6,7 +6,9 @@ import { useAuthStore } from '@features/auth/store';
 import { Alert, Linking } from 'react-native';
 import type { AlertButton } from 'react-native';
 import { profileService } from '@shared/services/profile.service';
+import { useReferralsEnabled } from '@features/referrals/useReferralsEnabled';
 
+jest.mock('@features/referrals/useReferralsEnabled', () => ({ useReferralsEnabled: jest.fn() }));
 jest.mock('@shared/services/food-log.service', () => ({
   foodLogService: { getSummary: jest.fn().mockResolvedValue([]) },
 }));
@@ -18,6 +20,7 @@ jest.mock('@shared/services/profile.service', () => ({
 }));
 
 beforeEach(() => {
+  (useReferralsEnabled as jest.Mock).mockReturnValue(false);
   useAuthStore.setState({
     token: 'tok',
     user: { id: '1', name: 'Maria', email: 'm@m.com' },
@@ -31,6 +34,19 @@ beforeEach(() => {
 });
 
 describe('ProfileScreen', () => {
+  it('mostra Indique e ganhe só com a função ligada e navega para a tela', async () => {
+    const navigate = jest.fn();
+    const props = { navigation: { navigate } as never, route: {} as never };
+    const off = render(<ProfileScreen {...props} />);
+    await off.findByText('Maria');
+    expect(off.queryByText('Indique e ganhe')).toBeNull();
+    off.unmount();
+    (useReferralsEnabled as jest.Mock).mockReturnValue(true);
+    const on = render(<ProfileScreen {...props} />);
+    fireEvent.press(await on.findByText('Indique e ganhe'));
+    expect(navigate).toHaveBeenCalledWith('Referral');
+  });
+
   it('renderiza o nome do usuário', async () => {
     const navigation = { navigate: jest.fn() } as never;
     const { findByText } = render(<ProfileScreen navigation={navigation} route={{} as never} />);

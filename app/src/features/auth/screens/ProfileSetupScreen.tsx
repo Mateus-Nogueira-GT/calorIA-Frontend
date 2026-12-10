@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -11,6 +11,14 @@ import {
 } from 'react-native';
 import { authService, ProfileSetupPayload } from '@shared/services/auth.service';
 import { useAuthStore } from '@features/auth/store';
+import {
+  normalizeReferralCode,
+  referralErrorMessage,
+  referralsService,
+} from '@shared/services/referrals.service';
+import { useReferralStore } from '@features/referrals/store';
+import { loadReferralsEnabled } from '@features/referrals/useReferralsEnabled';
+import { TypingIndicator } from '@features/coach/components/TypingIndicator';
 import { Text, screenShellStyle } from '@shared/components';
 import { OnboardingChatBubble } from '../components/OnboardingChatBubble';
 import { OnboardingOptionCard } from '../components/OnboardingOptionCard';
@@ -30,7 +38,8 @@ type Step =
   | 'activity'
   | 'goal'
   | 'personality'
-  | 'gender';
+  | 'gender'
+  | 'coupon';
 
 /**
  * Sexo, idade e nível de atividade são do PRÓPRIO usuário (o coach precisa
@@ -49,7 +58,12 @@ const STEPS: Step[] = [
   'goal',
   'personality',
   'gender',
+  // Só existe com a chave do cupom ligada (GET /referrals/config); sempre o último.
+  'coupon',
 ];
+
+/** Passos sem o cupom: é o total do progresso com a chave desligada. */
+const BASE_STEP_COUNT = STEPS.length - 1;
 
 const QUESTIONS: Record<Step, string> = {
   name: 'Como você gostaria de ser chamado?',
@@ -62,6 +76,8 @@ const QUESTIONS: Record<Step, string> = {
   goal: 'Qual é o seu objetivo principal?',
   personality: 'Como você prefere que seu coach seja?',
   gender: 'Qual o gênero do seu mentor (o coach)?',
+  // Com o cupom do link a pergunta é outra (couponQuestion).
+  coupon: 'Tem um cupom de indicação? Se tiver, me manda aqui.',
 };
 
 type OptionDef = { value: string; emoji: string; title: string; description: string };
@@ -201,6 +217,12 @@ export function validateStep(step: Step, raw: string): StepCheck {
     return { ok: true, value: String(kg) };
   }
 
+  if (step === 'coupon') {
+    // Só normaliza: quem diz se o cupom vale é o servidor, no commitCoupon.
+    // Fora do formato vai como digitado e a recusa vem com o motivo do servidor.
+    return { ok: true, value: normalizeReferralCode(value) ?? value.toUpperCase().replace(/[\s-]/g, '') };
+  }
+
   return { ok: true, value };
 }
 
@@ -261,7 +283,7 @@ export function matchOption(step: Step, raw: string): OptionDef | null {
   return partial.length === 1 ? partial[0]! : null;
 }
 
-const REQUIRED_STEPS: Step[] = STEPS.filter((s) => s !== 'bodyType');
+const REQUIRED_STEPS: Step[] = STEPS.filter((s) => s !== 'bodyType' && s !== 'coupon');
 
 /**
  * Rede de segurança antes de enviar: o primeiro passo obrigatório sem resposta
@@ -303,6 +325,62 @@ function describeSubmitError(error: unknown): string {
   return 'Não foi possível salvar seu perfil. Tente novamente.';
 }
 
+const COUPON_REFUSAL_SUFFIX = ' Me manda outro cupom ou toque em "Seguir sem cupom".';
+const COUPON_NOT_APPLIED = 'Não deu para aplicar o cupom agora. Seu cadastro foi concluído.';
+const COUPON_REFUSED_STATUSES = [409, 410, 422];
+
+function errorStatus(error: unknown): number | undefined {
+  return (error as { response?: { status?: number } })?.response?.status;
+}
+
+/** Pergunta e opções do cupom: com o código do link, oferece usá-lo. */
+function couponQuestion(pending: string | null): { text: string; options: OptionDef[] } {
+  if (!pending) {
+    return {
+      text: QUESTIONS.coupon,
+      options: [{ value: '', emoji: '➡️', title: 'Não tenho cupom', description: '' }],
+    };
+  }
+  return {
+    text: `Você chegou com o cupom ${pending}. Quer usar?`,
+    options: [
+      { value: pending, emoji: '🎟️', title: `Usar ${pending}`, description: '' },
+      { value: '', emoji: '➡️', title: 'Não usar', description: '' },
+    ],
+  };
+}
+
+/** Sem resposta, 5xx ou 429: vale tentar de novo mais tarde. */
+function isRetryable(status: number | undefined): boolean {
+  return status === undefined || status >= 500 || status === 429;
+}
+
+/**
+ * Resgata depois do perfil salvo. Nunca lança: falha no cupom não impede
+ * concluir o cadastro. O cupom do link sempre sai do store aqui. Sem rede,
+ * 5xx ou 429, o código confirmado vira nova tentativa só deste usuário;
+ * qualquer outra resposta descarta.
+ */
+async function redeemCoupon(code: string, userId: string | null): Promise<void> {
+  const { setCode, setRetry } = useReferralStore.getState();
+  setCode(null);
+  try {
+    await referralsService.redeem(code);
+    setRetry(null);
+  } catch (error) {
+    const status = errorStatus(error);
+    // Só um código bem formado fica guardado (texto livre como "não tenho"
+    // também chega aqui quando a checagem falhou sem resposta).
+    const retryCode = normalizeReferralCode(code);
+    setRetry(isRetryable(status) && retryCode && userId ? { code: retryCode, userId } : null);
+    if (COUPON_REFUSED_STATUSES.includes(status ?? 0)) {
+      Alert.alert('Cupom', referralErrorMessage(error) ?? COUPON_NOT_APPLIED);
+    } else {
+      Alert.alert('Cupom', COUPON_NOT_APPLIED);
+    }
+  }
+}
+
 interface ChatMessage {
   id: string;
   role: 'coach' | 'user';
@@ -335,9 +413,33 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
   // o state, só no próximo render.
   const stepIndexRef = useRef(0);
   const quizIndexRef = useRef<number | null>(null);
+  // Cupom: a configuração vem em paralelo com o chat. Ref e não state para não
+  // re-renderizar o fluxo de quem está com a chave desligada.
+  const referralConfigRef = useRef<boolean | null>(null);
+  const referralConfigPromiseRef = useRef<Promise<boolean> | null>(null);
+  const [couponEnabled, setCouponEnabled] = useState(false);
+  const [couponOptions, setCouponOptions] = useState<OptionDef[]>([]);
+  // Coach "digitando" (esperando a config ou a checagem do cupom). O ref trava
+  // toques na hora; o state esconde as opções no próximo render.
+  const [coachTyping, setCoachTyping] = useState(false);
+  const busyRef = useRef(false);
+
+  useEffect(() => {
+    // Mesmo cache do useReferralsEnabled: o cadastro faz uma chamada só.
+    const promise = loadReferralsEnabled();
+    referralConfigPromiseRef.current = promise;
+    promise.then((enabled) => {
+      referralConfigRef.current = enabled;
+      if (enabled) setCouponEnabled(true);
+    });
+  }, []);
 
   const currentStep = STEPS[currentStepIndex];
-  const currentOptions: OptionDef[] | undefined = quiz ? BODY_TYPE_QUIZ[quiz.index]!.options : OPTIONS[currentStep];
+  const currentOptions: OptionDef[] | undefined = quiz
+    ? BODY_TYPE_QUIZ[quiz.index]!.options
+    : currentStep === 'coupon'
+      ? couponOptions
+      : OPTIONS[currentStep];
 
   function scrollToEnd() {
     setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
@@ -353,6 +455,7 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
   function advanceWithAnswer(value: string, displayText: string = value) {
     // Este closure é de um passo que já foi respondido (toque duplo).
     if (currentStepIndex !== stepIndexRef.current || quizIndexRef.current !== null) return;
+    if (busyRef.current) return;
     const step = STEPS[currentStepIndex];
 
     if (step === 'bodyType' && value === DISCOVER_BODY_TYPE) {
@@ -371,10 +474,12 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
     // Reenvio depois de uma falha no último passo: a resposta anterior já está
     // na conversa com o mesmo id. Substitui em vez de duplicar — id repetido
     // quebra o keyExtractor do FlatList e a bolha aparecia duas vezes.
-    commitAnswer(check.value, [
+    const nextMessages: ChatMessage[] = [
       ...messages.filter((m) => m.id !== `user-${step}`),
       { id: `user-${step}`, role: 'user', text: displayText === value ? check.value : displayText },
-    ]);
+    ];
+    if (step === 'coupon') commitCoupon(check.value, nextMessages);
+    else commitAnswer(check.value, nextMessages);
   }
 
   /** Texto digitado num passo de opções: casa com um card ou repergunta. */
@@ -419,7 +524,10 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
     const newAnswers = { ...answers, [step]: value };
     setAnswers(newAnswers);
 
-    const nextIndex = STEPS.findIndex((s, i) => i > currentStepIndex && newAnswers[s] === undefined);
+    // O cupom fica para depois da rede de segurança (askCouponOrSubmit).
+    const nextIndex = STEPS.findIndex(
+      (s, i) => i > currentStepIndex && s !== 'coupon' && newAnswers[s] === undefined,
+    );
     if (nextIndex !== -1) {
       const nextStep = STEPS[nextIndex];
       setMessages([
@@ -447,8 +555,94 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
       return;
     }
 
+    if (newAnswers.coupon === undefined) {
+      askCouponOrSubmit(newAnswers, nextMessages);
+      return;
+    }
+
     setMessages(nextMessages);
     submitProfile(newAnswers);
+  }
+
+  /**
+   * Fim dos passos do perfil: com a chave do cupom ligada pergunta o cupom,
+   * desligada envia como sempre. Se a config ainda não chegou, o Coach fica
+   * "digitando" até ela responder (loadReferralsEnabled() nunca lança).
+   */
+  function askCouponOrSubmit(newAnswers: Partial<Record<Step, string>>, nextMessages: ChatMessage[]) {
+    const proceed = (enabled: boolean) => {
+      if (!enabled) {
+        setMessages(nextMessages);
+        submitProfile(newAnswers);
+        return;
+      }
+      // Lido agora, não ao montar: o link ou a hidratação podem chegar depois.
+      const question = couponQuestion(useReferralStore.getState().code);
+      setCouponOptions(question.options);
+      setMessages([...nextMessages, { id: 'coach-coupon', role: 'coach', text: question.text }]);
+      goToStep(STEPS.indexOf('coupon'));
+    };
+
+    const known = referralConfigRef.current;
+    if (known !== null) {
+      proceed(known);
+      return;
+    }
+    busyRef.current = true;
+    setCoachTyping(true);
+    setMessages(nextMessages);
+    scrollToEnd();
+    (referralConfigPromiseRef.current ?? loadReferralsEnabled()).then((loaded) => {
+      busyRef.current = false;
+      setCoachTyping(false);
+      proceed(loaded);
+    });
+  }
+
+  /**
+   * Resposta do passo do cupom. Vazio é "sem cupom" e apaga o código pendente
+   * do link. Com código, confere no servidor antes de seguir; recusado, o Coach
+   * explica e oferece "Seguir sem cupom". Sem rede (ou erro do servidor) segue
+   * com o código: o resgate decide e nunca trava o cadastro.
+   */
+  async function commitCoupon(code: string, nextMessages: ChatMessage[]) {
+    if (!code) {
+      useReferralStore.getState().setCode(null);
+      commitAnswer('', nextMessages);
+      return;
+    }
+
+    busyRef.current = true;
+    setCoachTyping(true);
+    setMessages(nextMessages);
+    setInputText('');
+    scrollToEnd();
+
+    let accepted = code;
+    try {
+      accepted = (await referralsService.check(code)).code;
+    } catch (error) {
+      const status = errorStatus(error);
+      const reason =
+        status === 429 || COUPON_REFUSED_STATUSES.includes(status ?? 0) ? referralErrorMessage(error) : null;
+      if (reason) {
+        busyRef.current = false;
+        setCoachTyping(false);
+        setCouponOptions([{ value: '', emoji: '➡️', title: 'Seguir sem cupom', description: '' }]);
+        // A bolha recusada ganha id próprio: a próxima resposta usa `user-coupon`.
+        setMessages([
+          ...nextMessages.map((m) => (m.id === 'user-coupon' ? { ...m, id: `user-coupon-${retryCount}` } : m)),
+          { id: `coach-retry-coupon-${retryCount}`, role: 'coach', text: reason + COUPON_REFUSAL_SUFFIX },
+        ]);
+        setRetryCount((n) => n + 1);
+        scrollToEnd();
+        return;
+      }
+    }
+
+    busyRef.current = false;
+    setCoachTyping(false);
+    commitAnswer(accepted, nextMessages);
   }
 
   /**
@@ -535,6 +729,11 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
         coachPersonality: (finalAnswers.personality as 'motivational' | 'direct' | 'empathetic' | 'scientific') ?? null,
       });
 
+      // Antes do setToken: o resgate usa o mesmo `api`, ainda autenticado por
+      // pendingAuth.token, e o servidor só aceita depois do perfil salvo.
+      // redeemCoupon não lança.
+      if (finalAnswers.coupon) await redeemCoupon(finalAnswers.coupon, pendingAuth?.user.id ?? user?.id ?? null);
+
       // Autentica só DEPOIS do perfil salvo: setToken troca a árvore de
       // navegação na hora, e o dashboard busca as metas ao montar. Antes,
       // ele montava com o request em voo (metas zeradas) e uma falha aqui
@@ -574,7 +773,10 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
       // telas do app já usavam `undefined` — esta era o ponto fora da curva.
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <OnboardingProgressBar current={currentStepIndex + 1} total={STEPS.length} />
+      <OnboardingProgressBar
+        current={currentStepIndex + 1}
+        total={couponEnabled ? STEPS.length : BASE_STEP_COUNT}
+      />
 
       <FlatList
         ref={listRef}
@@ -585,9 +787,10 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
           <OnboardingChatBubble message={item.text} role={item.role} />
         )}
         onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
+        ListFooterComponent={coachTyping ? <TypingIndicator /> : null}
       />
 
-      {currentOptions && !submitting && (
+      {currentOptions && !submitting && !coachTyping && (
         <View style={styles.options}>
           {currentOptions.map((opt) => (
             <OnboardingOptionCard
@@ -617,7 +820,7 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
             onChangeText={setInputText}
             onSubmitEditing={handleSend}
             returnKeyType="send"
-            editable={!submitting}
+            editable={!submitting && !coachTyping}
             // Reduz a entrada ruim na origem. NÃO substitui validateStep: o
             // teclado numérico do Android tem vírgula.
             keyboardType={
@@ -627,9 +830,9 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
             }
           />
           <TouchableOpacity
-            style={[styles.sendBtn, (!inputText.trim() || submitting) && styles.sendBtnDisabled]}
+            style={[styles.sendBtn, (!inputText.trim() || submitting || coachTyping) && styles.sendBtnDisabled]}
             onPress={handleSend}
-            disabled={!inputText.trim() || submitting}
+            disabled={!inputText.trim() || submitting || coachTyping}
             testID="send-btn"
           >
             <Text color={colors.white}>↑</Text>

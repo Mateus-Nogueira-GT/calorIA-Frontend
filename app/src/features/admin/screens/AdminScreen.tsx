@@ -20,6 +20,8 @@ import { colors, radius, spacing } from '@theme';
 import { OverviewTab } from '../components/OverviewTab';
 import { UsersTab } from '../components/UsersTab';
 import { PackagesTab } from '../components/PackagesTab';
+import { ReferralsTab } from '../components/ReferralsTab';
+import { useReferralsEnabled } from '@features/referrals/useReferralsEnabled';
 import { formatDate } from '../format';
 
 const buttonLabels = {
@@ -30,13 +32,14 @@ const buttonLabels = {
   sameLabel: 'Gerar outro com a mesma identificação',
 } as const;
 
-export type AdminTab = 'overview' | 'users' | 'invites' | 'packages';
+export type AdminTab = 'overview' | 'users' | 'invites' | 'packages' | 'referrals';
 const TABS: { value: AdminTab; label: string }[] = [
   { value: 'overview', label: 'Visão geral' },
   { value: 'users', label: 'Usuários' },
   { value: 'invites', label: 'Convites' },
   { value: 'packages', label: 'Pacotes' },
 ];
+const REFERRALS_TAB = { value: 'referrals' as const, label: 'Indicações' };
 /** Na web/tablet a área usa mais largura que o miolo padrão das telas. */
 const WIDE_LAYOUT_MIN = 900;
 const WIDE_MAX_WIDTH = 1200;
@@ -48,6 +51,8 @@ export function AdminScreen({
   initialTab?: AdminTab;
 } = {}): React.JSX.Element {
   const [tab, setTab] = useState<AdminTab>(initialTab);
+  const referralsEnabled = useReferralsEnabled();
+  const tabs = referralsEnabled ? [...TABS, REFERRALS_TAB] : TABS;
   const { width } = useWindowDimensions();
   const [allowed, setAllowed] = useState<boolean | null>(null);
   // Falha dos convites não esconde as métricas (spec 21/10): erro só da aba.
@@ -340,7 +345,7 @@ export function AdminScreen({
         {allowed && (
           <>
             <View style={styles.tabs} accessibilityRole="tablist">
-              {TABS.map((option) => (
+              {tabs.map((option) => (
                 <Pressable
                   key={option.value}
                   accessibilityRole="tab"
@@ -358,6 +363,7 @@ export function AdminScreen({
             {tab === 'users' && <UsersTab />}
             {tab === 'invites' && invitesTab}
             {tab === 'packages' && <PackagesTab />}
+            {tab === 'referrals' && referralsEnabled && <ReferralsTab />}
           </>
         )}
       </ScrollView>

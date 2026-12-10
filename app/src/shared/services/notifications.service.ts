@@ -7,7 +7,8 @@ export type NotificationType =
   | 'challenge_invite'
   | 'challenge_rank'
   | 'friend_request'
-  | 'friend_accepted';
+  | 'friend_accepted'
+  | 'referral_reward';
 
 export interface AppNotification {
   id: string;

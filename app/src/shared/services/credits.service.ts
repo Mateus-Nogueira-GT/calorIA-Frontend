@@ -23,7 +23,9 @@ export interface LedgerEntry {
     | 'purchase'
     | 'purchase_reversal'
     | 'subscription'
-    | 'subscription_reversal';
+    | 'subscription_reversal'
+    | 'referral_bonus'
+    | 'referral_reward';
   operation_id: string | null;
   created_at: string;
 }

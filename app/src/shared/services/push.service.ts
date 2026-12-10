@@ -64,7 +64,8 @@ export const usePushPromptStore = create<PushPromptState>((set) => ({
 export type PushRouteTarget =
   | { name: 'Scanner'; params: { screen: 'Capture' } }
   | { name: 'App'; params: { screen: 'Dashboard' | 'Coach' } }
-  | { name: 'Evolution' };
+  | { name: 'Evolution' }
+  | { name: 'Referral' };
 
 export interface ParsedNotificationTap {
   sendId: string | null;
@@ -86,6 +87,7 @@ const REENGAGEMENT_DEEP_LINKS: Record<string, PushRouteTarget> = {
 export function parseNotificationTap(data: unknown): ParsedNotificationTap | null {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
   const record = data as Record<string, unknown>;
+  if (record.type === 'referral_reward') return { sendId: null, route: { name: 'Referral' } };
   if (record.kind !== 'reengagement') return null;
   if (typeof record.deep_link !== 'string') return null;
   const route = REENGAGEMENT_DEEP_LINKS[record.deep_link];

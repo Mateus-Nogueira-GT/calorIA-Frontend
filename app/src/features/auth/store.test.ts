@@ -1,5 +1,6 @@
 import { useAuthStore } from './store';
 import { useCoachStore } from '@features/coach/store';
+import { useReferralStore } from '@features/referrals/store';
 
 describe('useAuthStore', () => {
   const originalWindow = global.window;
@@ -210,6 +211,25 @@ describe('preferências por usuário sem localStorage (RN puro — L1)', () => {
     useAuthStore.getState().clearToken();
     expect(useCoachStore.getState().dietJob).toBeNull();
     expect(useCoachStore.getState().activeJobId).toBeNull();
+  });
+});
+
+describe('logout e cupom de indicação', () => {
+  afterEach(() => useReferralStore.setState({ code: null, retry: null }));
+
+  it('logout apaga o cupom do link e a nova tentativa', () => {
+    useAuthStore.getState().setToken('t', { id: 'u1', name: 'Ana', email: 'a@e.test' }, 'r');
+    useReferralStore.setState({ code: 'K7MX3P', retry: { code: 'K7MX3P', userId: 'u1' } });
+    useAuthStore.getState().clearToken();
+    expect(useReferralStore.getState().code).toBeNull();
+    expect(useReferralStore.getState().retry).toBeNull();
+  });
+
+  it('sem sessão, clearToken não apaga o cupom do link de quem ainda vai se cadastrar', () => {
+    useAuthStore.setState({ token: null, isAuthenticated: false, pendingAuth: null, user: null });
+    useReferralStore.setState({ code: 'K7MX3P', retry: null });
+    useAuthStore.getState().clearToken();
+    expect(useReferralStore.getState().code).toBe('K7MX3P');
   });
 });
 
