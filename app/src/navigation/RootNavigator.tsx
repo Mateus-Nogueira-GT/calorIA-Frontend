@@ -177,7 +177,9 @@ export function RootNavigator(): React.JSX.Element {
     };
   }, []);
   useEffect(() => {
-    if (!inviteHydrated) return;
+    // Os dois stores precisam ter reidratado: senão a reidratação tardia
+    // sobrescreve o token/cupom que acabou de chegar pelo link.
+    if (!inviteHydrated || !referralHydrated) return;
     const receive = (url: string) => {
       const token = inviteTokenFromURL(url);
       if (token) {
@@ -205,7 +207,7 @@ export function RootNavigator(): React.JSX.Element {
       });
     const listener = Linking.addEventListener('url', ({ url }) => receive(url));
     return () => listener.remove();
-  }, [inviteHydrated]);
+  }, [inviteHydrated, referralHydrated]);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const currentUserId = useAuthStore((state) => state.user?.id ?? null);
   const hasHydrated = useAuthStore((state) => state.hasHydrated);

@@ -17,3 +17,15 @@ it('stores the pending code', () => {
   useReferralStore.getState().setCode(null);
   expect(useReferralStore.getState().code).toBeNull();
 });
+
+it('guarda a nova tentativa com o dono e persiste código e nova tentativa', () => {
+  useReferralStore.getState().setRetry({ code: 'K7MX3P', userId: 'u1' });
+  expect(useReferralStore.getState().retry).toEqual({ code: 'K7MX3P', userId: 'u1' });
+  const partialize = useReferralStore.persist.getOptions().partialize!;
+  expect(partialize(useReferralStore.getState())).toEqual({
+    code: null,
+    retry: { code: 'K7MX3P', userId: 'u1' },
+  });
+  useReferralStore.getState().setRetry(null);
+  expect(useReferralStore.getState().retry).toBeNull();
+});

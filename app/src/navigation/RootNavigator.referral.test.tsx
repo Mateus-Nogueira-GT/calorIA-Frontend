@@ -115,3 +115,14 @@ it('convite de admin pendente vence a landing', async () => {
   expect(await screen.findByText('invite screen')).toBeTruthy();
   expect(screen.queryByText('Seu cupom: K7M2QX')).toBeNull();
 });
+
+it('só grava o cupom do link depois que o store do cupom reidratou', async () => {
+  useReferralStore.setState({ code: null, hydrated: false });
+  (global as unknown as { window: { location: { href: string } } }).window.location.href =
+    'https://app.caloriaoficial.com.br/convite?c=K7MX3P';
+  render(<RootNavigator />);
+  await act(async () => {});
+  expect(useReferralStore.getState().code).toBeNull();
+  await act(async () => useReferralStore.setState({ hydrated: true }));
+  expect(useReferralStore.getState().code).toBe('K7MX3P');
+});

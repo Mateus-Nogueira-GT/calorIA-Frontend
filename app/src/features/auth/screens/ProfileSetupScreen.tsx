@@ -14,10 +14,10 @@ import { useAuthStore } from '@features/auth/store';
 import {
   normalizeReferralCode,
   referralErrorMessage,
-  ReferralConfig,
   referralsService,
 } from '@shared/services/referrals.service';
 import { useReferralStore } from '@features/referrals/store';
+import { loadReferralsEnabled } from '@features/referrals/useReferralsEnabled';
 import { TypingIndicator } from '@features/coach/components/TypingIndicator';
 import { Text, screenShellStyle } from '@shared/components';
 import { OnboardingChatBubble } from '../components/OnboardingChatBubble';
@@ -350,24 +350,32 @@ function couponQuestion(pending: string | null): { text: string; options: Option
   };
 }
 
+/** Sem resposta, 5xx ou 429: vale tentar de novo mais tarde. */
+function isRetryable(status: number | undefined): boolean {
+  return status === undefined || status >= 500 || status === 429;
+}
+
 /**
  * Resgata depois do perfil salvo. Nunca lança: falha no cupom não impede
- * concluir o cadastro. Sem rede o código fica guardado para nova tentativa;
- * recusado (409/410/422), é apagado.
+ * concluir o cadastro. O cupom do link sempre sai do store aqui. Sem rede,
+ * 5xx ou 429, o código confirmado vira nova tentativa só deste usuário;
+ * qualquer outra resposta descarta.
  */
-async function redeemCoupon(code: string): Promise<void> {
-  const { setCode } = useReferralStore.getState();
+async function redeemCoupon(code: string, userId: string | null): Promise<void> {
+  const { setCode, setRetry } = useReferralStore.getState();
+  setCode(null);
   try {
     await referralsService.redeem(code);
-    setCode(null);
+    setRetry(null);
   } catch (error) {
-    if (COUPON_REFUSED_STATUSES.includes(errorStatus(error) ?? 0)) {
-      setCode(null);
+    const status = errorStatus(error);
+    // Só um código bem formado fica guardado (texto livre como "não tenho"
+    // também chega aqui quando a checagem falhou sem resposta).
+    const retryCode = normalizeReferralCode(code);
+    setRetry(isRetryable(status) && retryCode && userId ? { code: retryCode, userId } : null);
+    if (COUPON_REFUSED_STATUSES.includes(status ?? 0)) {
       Alert.alert('Cupom', referralErrorMessage(error) ?? COUPON_NOT_APPLIED);
     } else {
-      // Só um código bem formado fica guardado (texto livre como "não tenho"
-      // também chega aqui quando a checagem falhou sem resposta).
-      setCode(normalizeReferralCode(code));
       Alert.alert('Cupom', COUPON_NOT_APPLIED);
     }
   }
@@ -407,8 +415,8 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
   const quizIndexRef = useRef<number | null>(null);
   // Cupom: a configuração vem em paralelo com o chat. Ref e não state para não
   // re-renderizar o fluxo de quem está com a chave desligada.
-  const referralConfigRef = useRef<ReferralConfig | null>(null);
-  const referralConfigPromiseRef = useRef<Promise<ReferralConfig> | null>(null);
+  const referralConfigRef = useRef<boolean | null>(null);
+  const referralConfigPromiseRef = useRef<Promise<boolean> | null>(null);
   const [couponEnabled, setCouponEnabled] = useState(false);
   const [couponOptions, setCouponOptions] = useState<OptionDef[]>([]);
   // Coach "digitando" (esperando a config ou a checagem do cupom). O ref trava
@@ -417,11 +425,12 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
   const busyRef = useRef(false);
 
   useEffect(() => {
-    const promise = referralsService.config();
+    // Mesmo cache do useReferralsEnabled: o cadastro faz uma chamada só.
+    const promise = loadReferralsEnabled();
     referralConfigPromiseRef.current = promise;
-    promise.then((config) => {
-      referralConfigRef.current = config;
-      if (config.enabled) setCouponEnabled(true);
+    promise.then((enabled) => {
+      referralConfigRef.current = enabled;
+      if (enabled) setCouponEnabled(true);
     });
   }, []);
 
@@ -558,7 +567,7 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
   /**
    * Fim dos passos do perfil: com a chave do cupom ligada pergunta o cupom,
    * desligada envia como sempre. Se a config ainda não chegou, o Coach fica
-   * "digitando" até ela responder (config() nunca lança).
+   * "digitando" até ela responder (loadReferralsEnabled() nunca lança).
    */
   function askCouponOrSubmit(newAnswers: Partial<Record<Step, string>>, nextMessages: ChatMessage[]) {
     const proceed = (enabled: boolean) => {
@@ -574,19 +583,19 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
       goToStep(STEPS.indexOf('coupon'));
     };
 
-    const config = referralConfigRef.current;
-    if (config) {
-      proceed(config.enabled);
+    const known = referralConfigRef.current;
+    if (known !== null) {
+      proceed(known);
       return;
     }
     busyRef.current = true;
     setCoachTyping(true);
     setMessages(nextMessages);
     scrollToEnd();
-    (referralConfigPromiseRef.current ?? referralsService.config()).then((loaded) => {
+    (referralConfigPromiseRef.current ?? loadReferralsEnabled()).then((loaded) => {
       busyRef.current = false;
       setCoachTyping(false);
-      proceed(loaded.enabled);
+      proceed(loaded);
     });
   }
 
@@ -723,7 +732,7 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
       // Antes do setToken: o resgate usa o mesmo `api`, ainda autenticado por
       // pendingAuth.token, e o servidor só aceita depois do perfil salvo.
       // redeemCoupon não lança.
-      if (finalAnswers.coupon) await redeemCoupon(finalAnswers.coupon);
+      if (finalAnswers.coupon) await redeemCoupon(finalAnswers.coupon, pendingAuth?.user.id ?? user?.id ?? null);
 
       // Autentica só DEPOIS do perfil salvo: setToken troca a árvore de
       // navegação na hora, e o dashboard busca as metas ao montar. Antes,

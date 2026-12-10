@@ -24,6 +24,14 @@ function loadEnabled(): Promise<boolean | null> {
   return inflight;
 }
 
+/**
+ * Mesmo cache do hook (uma chamada a /referrals/config por sessão quando dá
+ * certo). Nunca lança: falha vira false, sem entrar no cache.
+ */
+export function loadReferralsEnabled(): Promise<boolean> {
+  return loadEnabled().then((value) => value === true);
+}
+
 /** Só para testes. */
 export function resetReferralsEnabledCache(): void {
   resolved = null;

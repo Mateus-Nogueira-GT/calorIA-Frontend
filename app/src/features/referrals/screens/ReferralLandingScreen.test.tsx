@@ -27,6 +27,7 @@ it('mostra cupom, instrução, lojas e continuar', () => {
   const onContinue = jest.fn();
   const screen = render(<ReferralLandingScreen code="K7M2QX" onContinue={onContinue} />);
   expect(screen.getByText('Seu cupom: K7M2QX')).toBeTruthy();
+  expect(screen.getByLabelText('Seu cupom K 7 M 2 Q X')).toBeTruthy();
   expect(
     screen.getByText('Baixe o CalorIA e digite o cupom no fim do cadastro para ganhar 15 créditos.'),
   ).toBeTruthy();

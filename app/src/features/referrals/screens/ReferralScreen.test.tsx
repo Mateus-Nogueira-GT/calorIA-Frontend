@@ -37,6 +37,7 @@ beforeEach(() => {
 it('mostra o cupom e compartilha o texto pronto', async () => {
   const screen = render(<ReferralScreen />);
   expect(await screen.findByText('K7M2QX')).toBeTruthy();
+  expect(screen.getByLabelText('Cupom K 7 M 2 Q X')).toBeTruthy();
   fireEvent.press(screen.getByText('Compartilhar'));
   expect(Share.share).toHaveBeenCalledWith({ message: summary.shareText });
 });

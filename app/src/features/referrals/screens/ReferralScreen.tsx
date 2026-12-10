@@ -82,7 +82,12 @@ export function ReferralScreen(): React.JSX.Element {
     >
       <View style={styles.codeCard}>
         <Text variant="caption">Seu cupom</Text>
-        <Text variant="heading1" selectable style={styles.code}>
+        <Text
+          variant="heading1"
+          selectable
+          style={styles.code}
+          accessibilityLabel={`Cupom ${summary.code.split('').join(' ')}`}
+        >
           {summary.code}
         </Text>
       </View>

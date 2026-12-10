@@ -47,7 +47,12 @@ export function ReferralLandingScreen({ code, onContinue }: Props): React.JSX.El
       ]}
     >
       <View style={styles.codeCard}>
-        <Text variant="heading1" selectable style={styles.code}>
+        <Text
+          variant="heading1"
+          selectable
+          style={styles.code}
+          accessibilityLabel={`Seu cupom ${code.split('').join(' ')}`}
+        >
           {`Seu cupom: ${code}`}
         </Text>
       </View>
