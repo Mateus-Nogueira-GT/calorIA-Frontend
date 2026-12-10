@@ -31,11 +31,12 @@ export function normalizeReferralCode(raw: string): string | null {
 }
 
 export const referralsService = {
+  /** Lança em caso de falha: quem precisa distinguir "desligado" de "não sei" usa esta. */
+  fetchConfig: (): Promise<ReferralConfig> =>
+    api.get<ReferralConfig>('/referrals/config').then((r) => r.data),
+  /** Nunca lança; falha vira `enabled: false` (o cadastro não pode travar por isso). */
   config: (): Promise<ReferralConfig> =>
-    api
-      .get<ReferralConfig>('/referrals/config')
-      .then((r) => r.data)
-      .catch(() => ({ enabled: false, rewardCredits: 15 })),
+    referralsService.fetchConfig().catch(() => ({ enabled: false, rewardCredits: 15 })),
   me: () => api.get<ReferralSummary>('/referrals/me').then((r) => r.data),
   check: (code: string) =>
     api.post<{ valid: true; code: string }>('/referrals/check', { code }).then((r) => r.data),

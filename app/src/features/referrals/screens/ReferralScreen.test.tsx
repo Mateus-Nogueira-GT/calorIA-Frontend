@@ -1,6 +1,6 @@
 import React from 'react';
-import { Share } from 'react-native';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { Platform, Share } from 'react-native';
+import { fireEvent, render } from '@testing-library/react-native';
 import { ReferralScreen } from './ReferralScreen';
 import { referralsService, type ReferralSummary } from '@shared/services/referrals.service';
 
@@ -41,19 +41,38 @@ it('mostra o cupom e compartilha o texto pronto', async () => {
   expect(Share.share).toHaveBeenCalledWith({ message: summary.shareText });
 });
 
-it('Copiar cupom no celular abre o compartilhamento com o texto', async () => {
+it('no celular não oferece Copiar cupom', async () => {
   const screen = render(<ReferralScreen />);
   await screen.findByText('K7M2QX');
-  fireEvent.press(screen.getByText('Copiar cupom'));
-  await waitFor(() => expect(Share.share).toHaveBeenCalledWith({ message: summary.shareText }));
+  expect(screen.queryByText('Copiar cupom')).toBeNull();
 });
 
-it('se o compartilhamento falhar, orienta a selecionar o cupom', async () => {
-  (Share.share as jest.Mock).mockRejectedValueOnce(new Error('x'));
-  const screen = render(<ReferralScreen />);
-  await screen.findByText('K7M2QX');
-  fireEvent.press(screen.getByText('Copiar cupom'));
-  expect(await screen.findByText('Selecione o cupom acima para copiá-lo.')).toBeTruthy();
+describe('web', () => {
+  const writeText = jest.fn();
+  let original: string;
+  beforeEach(() => {
+    original = Platform.OS;
+    Platform.OS = 'web';
+    Object.defineProperty(global, 'navigator', { value: { clipboard: { writeText } }, configurable: true });
+  });
+  afterEach(() => {
+    Platform.OS = original as never;
+  });
+  it('Copiar cupom copia o código e avisa', async () => {
+    writeText.mockResolvedValue(undefined);
+    const screen = render(<ReferralScreen />);
+    await screen.findByText('K7M2QX');
+    fireEvent.press(screen.getByText('Copiar cupom'));
+    expect(await screen.findByText('Cupom copiado.')).toBeTruthy();
+    expect(writeText).toHaveBeenCalledWith('K7M2QX');
+  });
+  it('se copiar falhar, orienta a selecionar o cupom', async () => {
+    writeText.mockRejectedValue(new Error('denied'));
+    const screen = render(<ReferralScreen />);
+    await screen.findByText('K7M2QX');
+    fireEvent.press(screen.getByText('Copiar cupom'));
+    expect(await screen.findByText('Selecione o cupom acima para copiá-lo.')).toBeTruthy();
+  });
 });
 
 it('mostra os números e a lista de indicados', async () => {

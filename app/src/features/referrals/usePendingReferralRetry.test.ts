@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react-native';
+import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { referralsService } from '@shared/services/referrals.service';
 import { useAuthStore } from '@features/auth/store';
 import { useReferralStore } from './store';
@@ -6,9 +6,9 @@ import { usePendingReferralRetry } from './usePendingReferralRetry';
 import { resetReferralsEnabledCache } from './useReferralsEnabled';
 
 jest.mock('@shared/services/referrals.service', () => ({
-  referralsService: { config: jest.fn(), redeem: jest.fn() },
+  referralsService: { fetchConfig: jest.fn(), redeem: jest.fn() },
 }));
-const config = referralsService.config as jest.Mock;
+const config = referralsService.fetchConfig as jest.Mock;
 const redeem = referralsService.redeem as jest.Mock;
 
 function setup(over: { auth?: boolean; complete?: boolean | null; hydrated?: boolean; code?: string | null } = {}) {
@@ -81,4 +81,22 @@ it('não chama redeem com a função desligada', async () => {
   await new Promise((r) => setTimeout(r, 20));
   expect(redeem).not.toHaveBeenCalled();
   expect(useReferralStore.getState().code).toBe('K7M2QX');
+});
+
+it('config falhou: não marca tentativa e resgata quando a config se recupera', async () => {
+  setup();
+  config.mockRejectedValueOnce(new Error('offline'));
+  let onChange: (s: string) => void = () => {};
+  const { AppState } = jest.requireActual('react-native');
+  const spy = jest.spyOn(AppState, 'addEventListener').mockImplementation(((_e: string, cb: (s: string) => void) => {
+    onChange = cb;
+    return { remove: jest.fn() };
+  }) as never);
+  renderHook(() => usePendingReferralRetry());
+  await waitFor(() => expect(config).toHaveBeenCalledTimes(1));
+  await new Promise((r) => setTimeout(r, 20));
+  expect(redeem).not.toHaveBeenCalled();
+  act(() => onChange('active'));
+  await waitFor(() => expect(redeem).toHaveBeenCalledWith('K7M2QX'));
+  spy.mockRestore();
 });

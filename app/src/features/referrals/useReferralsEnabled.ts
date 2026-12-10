@@ -1,40 +1,58 @@
 import { useEffect, useState } from 'react';
+import { AppState } from 'react-native';
 import { referralsService } from '@shared/services/referrals.service';
 
-let cached: Promise<boolean> | null = null;
+// Só resultados bem-sucedidos entram no cache; falha deixa tudo vazio para a
+// próxima montagem ou volta ao primeiro plano tentar de novo.
 let resolved: boolean | null = null;
+let inflight: Promise<boolean | null> | null = null;
 
-function loadEnabled(): Promise<boolean> {
-  if (!cached) {
-    cached = referralsService
-      .config()
-      .then((c) => c.enabled === true)
-      .catch(() => false)
-      .then((enabled) => {
-        resolved = enabled;
-        return enabled;
+function loadEnabled(): Promise<boolean | null> {
+  if (resolved !== null) return Promise.resolve(resolved);
+  if (!inflight) {
+    inflight = referralsService
+      .fetchConfig()
+      .then((c) => {
+        resolved = c.enabled === true;
+        return resolved;
+      })
+      .catch(() => null)
+      .finally(() => {
+        inflight = null;
       });
   }
-  return cached;
+  return inflight;
 }
 
 /** Só para testes. */
 export function resetReferralsEnabledCache(): void {
-  cached = null;
   resolved = null;
+  inflight = null;
 }
 
-/** Indique e ganhe ligado no servidor. Cache em memória por sessão; false até a config chegar. */
-export function useReferralsEnabled(): boolean {
-  const [enabled, setEnabled] = useState<boolean>(resolved === true);
+/** true/false quando a config foi lida; null enquanto desconhecida (carregando ou falhou). */
+export function useReferralsConfigState(): boolean | null {
+  const [state, setState] = useState<boolean | null>(resolved);
   useEffect(() => {
     let active = true;
-    void loadEnabled().then((value) => {
-      if (active) setEnabled(value);
+    const check = () => {
+      void loadEnabled().then((value) => {
+        if (active && value !== null) setState(value);
+      });
+    };
+    check();
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next === 'active') check();
     });
     return () => {
       active = false;
+      subscription.remove();
     };
   }, []);
-  return enabled;
+  return state;
+}
+
+/** Indique e ganhe ligado no servidor. false até a config chegar com sucesso. */
+export function useReferralsEnabled(): boolean {
+  return useReferralsConfigState() === true;
 }

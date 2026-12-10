@@ -17,6 +17,10 @@ describe('config', () => {
     mocked.get.mockRejectedValueOnce(new Error('network'));
     await expect(referralsService.config()).resolves.toEqual({ enabled: false, rewardCredits: 15 });
   });
+  it('fetchConfig rethrows so callers can tell failure from disabled', async () => {
+    mocked.get.mockRejectedValueOnce(new Error('network'));
+    await expect(referralsService.fetchConfig()).rejects.toThrow('network');
+  });
   it('returns the server config', async () => {
     mocked.get.mockResolvedValueOnce({ data: { enabled: true, rewardCredits: 15 } });
     await expect(referralsService.config()).resolves.toEqual({ enabled: true, rewardCredits: 15 });

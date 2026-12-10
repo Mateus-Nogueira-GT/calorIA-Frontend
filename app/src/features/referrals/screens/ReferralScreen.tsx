@@ -8,6 +8,11 @@ import { colors, radius, spacing } from '@theme';
 const REWARD_CREDITS = 15;
 const labels = { share: 'Compartilhar', copy: 'Copiar cupom' } as const;
 
+// Sem dependência nativa de área de transferência: copiar só existe na web;
+// no celular, o cupom é selecionável e há "Compartilhar".
+const canCopy = () =>
+  Platform.OS === 'web' && typeof navigator !== 'undefined' && !!navigator.clipboard;
+
 export function ReferralScreen(): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const [summary, setSummary] = useState<ReferralSummary | null>(null);
@@ -45,12 +50,8 @@ export function ReferralScreen(): React.JSX.Element {
   async function copy() {
     if (!summary) return;
     try {
-      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
-        await navigator.clipboard.writeText(summary.code);
-        setNotice('Cupom copiado.');
-      } else {
-        await Share.share({ message: summary.shareText });
-      }
+      await navigator.clipboard.writeText(summary.code);
+      setNotice('Cupom copiado.');
     } catch {
       setNotice('Selecione o cupom acima para copiá-lo.');
     }
@@ -90,9 +91,11 @@ export function ReferralScreen(): React.JSX.Element {
       ) : (
         <>
           <Button onPress={share}>{labels.share}</Button>
-          <Button variant="secondary" onPress={copy}>
-            {labels.copy}
-          </Button>
+          {canCopy() && (
+            <Button variant="secondary" onPress={copy}>
+              {labels.copy}
+            </Button>
+          )}
         </>
       )}
       {notice && <Text accessibilityRole="alert">{notice}</Text>}
