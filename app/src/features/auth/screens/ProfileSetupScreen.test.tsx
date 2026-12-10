@@ -1040,6 +1040,8 @@ describe('ProfileSetupScreen', () => {
       expect(mockSetToken).not.toHaveBeenCalled();
       expect(mockSetProfileComplete).not.toHaveBeenCalled();
       expect(useReferralStore.getState().retry).toBeNull();
+      // Sem "Seu cadastro foi concluído" para quem acabou de perder a sessão.
+      expect(mockShowAlert).not.toHaveBeenCalled();
     });
 
     it('sessão encerrada enquanto o perfil salvava: não resgata nem autentica', async () => {

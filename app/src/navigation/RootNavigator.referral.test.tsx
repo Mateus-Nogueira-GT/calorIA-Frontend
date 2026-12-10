@@ -208,6 +208,19 @@ describe('landing decidida uma vez (não interrompe o cadastro)', () => {
     expect(mockWelcomeRenders).toBe(0);
   });
 
+  it('primeira visita pelo link (cupom só na URL): nunca monta o Welcome antes da landing', async () => {
+    useReferralStore.setState({ code: null, hydrated: true });
+    (global as unknown as { window: { location: { href: string } } }).window.location.href =
+      'https://app.caloriaoficial.com.br/convite?c=K7MX3P';
+    const resolve = deferredConfig();
+    const screen = render(<RootNavigator />);
+    await act(async () => {});
+    expect(screen.queryByText('Welcome route')).toBeNull();
+    await act(async () => resolve({ enabled: true }));
+    expect(await screen.findByText('Seu cupom: K7MX3P')).toBeTruthy();
+    expect(mockWelcomeRenders).toBe(0);
+  });
+
   it('config lenta: Welcome depois da espera e a landing nunca a substitui depois', async () => {
     jest.useFakeTimers();
     const resolve = deferredConfig();

@@ -380,7 +380,11 @@ function currentSessionUserId(): string | null {
  * idempotente; repetir devolve granted:false). Sai em resultado definitivo
  * (sucesso ou 400/409/410/422) e fica nos demais (rede, 5xx, 429, 401).
  */
-async function redeemCoupon(code: string, userId: string | null): Promise<void> {
+async function redeemCoupon(
+  code: string,
+  userId: string | null,
+  sessionAlive: () => boolean,
+): Promise<void> {
   const { setCode, setRetry } = useReferralStore.getState();
   setCode(null);
   const retryCode = normalizeReferralCode(code);
@@ -400,6 +404,8 @@ async function redeemCoupon(code: string, userId: string | null): Promise<void> 
   } catch (error) {
     const status = errorStatus(error);
     if (COUPON_FINAL_STATUSES.includes(status ?? 0)) clearIfSame();
+    // Sessão encerrada no meio (401): "cadastro concluído" seria mentira.
+    if (!sessionAlive()) return;
     if (COUPON_REFUSED_STATUSES.includes(status ?? 0)) {
       showAlert('Cupom', referralErrorMessage(error) ?? COUPON_NOT_APPLIED);
     } else {
@@ -768,7 +774,7 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
       // pendingAuth.token, e o servidor só aceita depois do perfil salvo.
       // redeemCoupon não lança.
       if (finalAnswers.coupon) {
-        await redeemCoupon(finalAnswers.coupon, ownerId);
+        await redeemCoupon(finalAnswers.coupon, ownerId, sessionAlive);
         if (!sessionAlive()) return;
       }
 

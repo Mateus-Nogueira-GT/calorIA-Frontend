@@ -154,6 +154,11 @@ export function RootNavigator(): React.JSX.Element {
   const pendingReferralCode = useReferralStore((s) => s.code);
   const referralHydrated = useReferralStore((s) => s.hydrated);
   const [landingDismissed, setLandingDismissed] = useState(false);
+  // Web: o cupom da primeira visita só existe na URL até o efeito `receive`
+  // rodar. Até lá, splash — senão o Welcome monta um quadro antes da landing.
+  const [webLinkRead, setWebLinkRead] = useState(
+    Platform.OS !== 'web' || typeof window === 'undefined',
+  );
   // Decidida UMA vez: a landing nunca substitui o Welcome/cadastro já aberto.
   const [landingDecision, setLandingDecision] = useState<'show' | 'skip' | null>(null);
 
@@ -218,11 +223,14 @@ export function RootNavigator(): React.JSX.Element {
         // link ignorado
       }
     };
-    if (Platform.OS === 'web' && typeof window !== 'undefined') receive(window.location.href);
-    else
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      receive(window.location.href);
+      setWebLinkRead(true);
+    } else {
       void Linking.getInitialURL().then((url) => {
         if (url) receive(url);
       });
+    }
     const listener = Linking.addEventListener('url', ({ url }) => receive(url));
     return () => listener.remove();
   }, [inviteHydrated, referralHydrated]);
@@ -375,7 +383,7 @@ export function RootNavigator(): React.JSX.Element {
 
   // Espera o persist reidratar a sessão antes de decidir a navegação —
   // senão o usuário logado vê a tela de login piscar a cada abertura.
-  if ((!hasHydrated || checkingProfile) && !isAppPreviewEnabled()) {
+  if ((!hasHydrated || checkingProfile || !webLinkRead) && !isAppPreviewEnabled()) {
     return (
       <View style={splashStyles.container}>
         <ActivityIndicator size="large" />
