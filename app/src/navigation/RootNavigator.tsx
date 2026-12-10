@@ -40,6 +40,8 @@ import { AdminScreen } from '@features/admin/screens/AdminScreen';
 import { InviteScreen } from '@features/invites/screens/InviteScreen';
 import { inviteTokenFromURL, useInviteStore } from '@features/invites/store';
 import { referralCodeFromURL, useReferralStore } from '@features/referrals/store';
+import { ReferralScreen } from '@features/referrals/screens/ReferralScreen';
+import { usePendingReferralRetry } from '@features/referrals/usePendingReferralRetry';
 
 const RootStack = createNativeStackNavigator<RootStackParamList>();
 const AuthStack = createNativeStackNavigator<AuthStackParamList>();
@@ -139,6 +141,8 @@ export function RootNavigator(): React.JSX.Element {
   const pendingInvite = useInviteStore((s) => s.token);
   const inviteHydrated = useInviteStore((s) => s.hydrated);
   const [inviteAuthRequested, setInviteAuthRequested] = useState(false);
+
+  usePendingReferralRetry();
 
   // Push (B4): captura toque em notificação com o app fechado (cold start) ou
   // aberto e guarda até a navegação autenticada montar.
@@ -352,6 +356,11 @@ export function RootNavigator(): React.JSX.Element {
             name="Admin"
             component={AdminScreen}
             options={{ headerShown: true, title: 'Administração' }}
+          />
+          <RootStack.Screen
+            name="Referral"
+            component={ReferralScreen}
+            options={{ headerShown: true, title: 'Indique e ganhe' }}
           />
           <RootStack.Screen
             name="ProfileGoals"
