@@ -493,8 +493,52 @@ if (url && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname))
           earnedCredits: 15,
         },
       ])
+      expect(res.json().hasMore).toBe(false)
       expect((await get('/referrals?limit=1')).json().items).toHaveLength(1)
       expect((await get('/referrals?limit=201')).statusCode).toBe(400)
+    })
+
+    it('busca por cupom exato (normalizado, sem diferenciar maiúsculas) ou por e-mail/nome parcial', async () => {
+      const { code } = await getOrCreateReferralCode(app, B)
+      const { code: codeC } = await getOrCreateReferralCode(app, C)
+      const ids = async (q: string) =>
+        (await get(`/referrals?q=${encodeURIComponent(q)}`))
+          .json()
+          .items.map((r: { userId: string }) => r.userId)
+      // Cupom: exato, em minúsculas e com espaço/hífen como o usuário digitaria.
+      expect(await ids(code)).toEqual([B])
+      expect(await ids(` ${code.slice(0, 3).toLowerCase()}-${code.slice(3)} `)).toEqual([B])
+      expect(await ids(codeC.toLowerCase())).toEqual([C])
+      // Parte do cupom não basta (só cupom exato).
+      expect(await ids(code.slice(0, 4))).toEqual([])
+      // E-mail e nome parciais, sem diferenciar maiúsculas.
+      expect(await ids('BRUNA.SILVA@')).toEqual([B])
+      expect(await ids('carlos')).toEqual([C])
+      expect(await ids('silva')).toEqual([B])
+      // % e _ são literais, não curingas: "50%" acha Carlos, "%" sozinho não acha todos.
+      expect(await ids('50%')).toEqual([C])
+      expect(await ids('_')).toEqual([])
+      // Vazio depois do trim = sem filtro.
+      expect((await ids('   ')).sort()).toEqual([B, C].sort())
+      expect((await get(`/referrals?q=${'a'.repeat(101)}`)).statusCode).toBe(400)
+    })
+
+    it('paginação por offset com hasMore', async () => {
+      const { code } = await getOrCreateReferralCode(app, B)
+      await getOrCreateReferralCode(app, C)
+      await getOrCreateReferralCode(app, ADMIN)
+      await redeem(await friend(), code)
+      const first = (await get('/referrals?limit=2')).json()
+      expect(first.items).toHaveLength(2)
+      expect(first.items[0].userId).toBe(B)
+      expect(first.hasMore).toBe(true)
+      const second = (await get('/referrals?limit=2&offset=2')).json()
+      expect(second.items).toHaveLength(1)
+      expect(second.hasMore).toBe(false)
+      const all = [...first.items, ...second.items].map((r: { userId: string }) => r.userId)
+      expect(new Set(all).size).toBe(3)
+      expect((await get('/referrals?offset=-1')).statusCode).toBe(400)
+      expect((await get('/referrals?offset=1.5')).statusCode).toBe(400)
     })
 
     it('desativar bloqueia o próximo resgate (410), mantém créditos já dados e reativar volta a aceitar', async () => {

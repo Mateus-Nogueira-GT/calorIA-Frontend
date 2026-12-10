@@ -103,14 +103,22 @@ export interface AdminReferralRow {
   joined: number;
   rewarded: number;
   capped: number;
+  /** Já em créditos (não em unidades): 15 por indicação com crédito. */
   earnedCredits: number;
+}
+export interface AdminReferralsPage {
+  items: AdminReferralRow[];
+  hasMore: boolean;
 }
 
 export const adminService = {
-  referrals: () =>
+  /** Página da lista de indicações; `q` busca cupom exato ou parte do e-mail/nome. */
+  referrals: ({ q, offset = 0 }: { q?: string; offset?: number } = {}) =>
     api
-      .get<{ items: AdminReferralRow[] }>('/admin/referrals', { params: { limit: 100 } })
-      .then((r) => r.data.items),
+      .get<AdminReferralsPage>('/admin/referrals', {
+        params: { limit: 100, offset, ...(q ? { q } : {}) },
+      })
+      .then((r) => r.data),
   setReferralDisabled: (userId: string, disabled: boolean) =>
     api
       .post<{ code: string; disabled: boolean }>(
