@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { AppError } from '../../shared/errors.js'
-import { REFERRAL_REWARD_CREDITS } from '../referrals/referral-policy.js'
+import { REFERRAL_REWARD_CREDITS, normalizeReferralCode } from '../referrals/referral-policy.js'
+import { likePattern } from './admin-users.service.js'
 
 /**
  * Cupom de indicação no painel (spec 09/12, Q18): indicações por usuário e
@@ -10,7 +11,18 @@ import { REFERRAL_REWARD_CREDITS } from '../referrals/referral-policy.js'
 export const REFERRALS_DEFAULT_LIMIT = 100
 export const REFERRALS_MAX_LIMIT = 200
 
-export async function listReferrals(f: FastifyInstance, limit = REFERRALS_DEFAULT_LIMIT) {
+export async function listReferrals(
+  f: FastifyInstance,
+  {
+    limit = REFERRALS_DEFAULT_LIMIT,
+    offset = 0,
+    q,
+  }: { limit?: number; offset?: number; q?: string } = {},
+) {
+  // Cupom só casa exato (depois de normalizado); e-mail e nome, por trecho.
+  const code = q ? normalizeReferralCode(q) : null
+  const pattern = q ? likePattern(q) : null
+  // Um a mais que o limite: sobra = há próxima página.
   const rows = await f.db<
     {
       user_id: string
@@ -29,11 +41,17 @@ export async function listReferrals(f: FastifyInstance, limit = REFERRALS_DEFAUL
       LEFT JOIN referrals r ON r.referrer_id = c.user_id
       LEFT JOIN profiles p ON p.id = c.user_id
       LEFT JOIN auth.users u ON u.id = c.user_id
+     WHERE ${pattern}::text IS NULL
+        OR c.code = ${code}::text
+        OR p.full_name ILIKE ${pattern}::text ESCAPE '\\'
+        OR u.email::text ILIKE ${pattern}::text ESCAPE '\\'
      GROUP BY c.user_id, p.full_name, u.email, c.code, c.disabled_at, c.created_at
      ORDER BY joined DESC, c.created_at DESC, c.user_id
-     LIMIT ${limit}`
+     LIMIT ${limit + 1} OFFSET ${offset}`
+  const hasMore = rows.length > limit
   return {
-    items: rows.map((r) => ({
+    hasMore,
+    items: rows.slice(0, limit).map((r) => ({
       userId: r.user_id,
       name: r.name,
       email: r.email,

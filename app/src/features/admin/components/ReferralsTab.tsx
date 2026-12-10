@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { Button, ErrorState, Text } from '@shared/components';
+import { Button, ErrorState, Input, Text } from '@shared/components';
 import { adminService, AdminReferralRow } from '@shared/services/admin.service';
-import { formatCredits } from '@shared/services/credits.service';
 import { colors, spacing } from '@theme';
 import { formatInt } from '../format';
 
+export const REFERRALS_SEARCH_DEBOUNCE_MS = 300;
+const SEARCH_LABEL = 'Buscar por cupom, e-mail ou nome';
+const MORE_LABEL = 'Carregar mais';
 const DISABLE_LABEL = 'Desativar cupom';
 const ENABLE_LABEL = 'Reativar cupom';
 
@@ -32,7 +34,7 @@ function ReferralRow({
       </Text>
       <Text variant="caption">
         {formatInt(row.joined)} entraram · {formatInt(row.rewarded)} com crédito ·{' '}
-        {formatInt(row.capped)} acima do limite · {formatCredits(row.earnedCredits)} créditos
+        {formatInt(row.capped)} acima do limite · {formatInt(row.earnedCredits)} créditos
         ganhos
       </Text>
       {failed && (
@@ -48,27 +50,43 @@ function ReferralRow({
 }
 
 export function ReferralsTab(): React.JSX.Element {
+  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState<string | undefined>(undefined);
   const [items, setItems] = useState<AdminReferralRow[]>([]);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [failedId, setFailedId] = useState<string | null>(null);
   const version = useRef(0);
 
-  const load = useCallback(async () => {
-    const current = ++version.current;
-    setLoading(true);
-    setError(false);
-    try {
-      const rows = await adminService.referrals();
-      if (current !== version.current) return;
-      setItems(rows);
-    } catch {
-      if (current === version.current) setError(true);
-    } finally {
-      if (current === version.current) setLoading(false);
-    }
-  }, []);
+  // Busca depois de uma pausa na digitação (ou na hora, pelo "enviar" do teclado).
+  useEffect(() => {
+    const timer = setTimeout(
+      () => setSearch(query.trim() || undefined),
+      REFERRALS_SEARCH_DEBOUNCE_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const load = useCallback(
+    async (offset = 0) => {
+      const current = ++version.current;
+      setLoading(true);
+      setError(false);
+      try {
+        const page = await adminService.referrals({ q: search, offset });
+        if (current !== version.current) return;
+        setItems((old) => (offset > 0 ? [...old, ...page.items] : page.items));
+        setHasMore(page.hasMore);
+      } catch {
+        if (current === version.current) setError(true);
+      } finally {
+        if (current === version.current) setLoading(false);
+      }
+    },
+    [search],
+  );
 
   useEffect(() => {
     void load();
@@ -92,6 +110,15 @@ export function ReferralsTab(): React.JSX.Element {
 
   return (
     <View style={styles.container}>
+      <Input
+        label={SEARCH_LABEL}
+        value={query}
+        onChangeText={setQuery}
+        onSubmitEditing={() => setSearch(query.trim() || undefined)}
+        returnKeyType="search"
+        autoCapitalize="none"
+        autoCorrect={false}
+      />
       {error && (
         <ErrorState title="Não foi possível carregar as indicações" onRetry={() => void load()} />
       )}
@@ -106,6 +133,11 @@ export function ReferralsTab(): React.JSX.Element {
         />
       ))}
       {loading && <Text>Carregando…</Text>}
+      {hasMore && !loading && !error && (
+        <Button variant="secondary" onPress={() => void load(items.length)}>
+          {MORE_LABEL}
+        </Button>
+      )}
     </View>
   );
 }

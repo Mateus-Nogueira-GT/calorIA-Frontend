@@ -231,12 +231,13 @@ export const useAuthStore = create<AuthState>()(
         useChallengesStore.getState().clear();
         useNotificationsStore.getState().clear();
         useFriendsStore.getState().clear();
-        // Cupom: a nova tentativa é sempre da conta que sai. O cupom do link só
-        // some se havia sessão — sem ela, clearToken não é logout e o código
-        // ainda vai ser oferecido no cadastro de quem chegou pelo link.
+        // Cupom: o do link (não confirmado) só some se havia sessão — sem ela,
+        // clearToken não é logout e o código ainda vai ser oferecido no cadastro
+        // de quem chegou pelo link. A nova tentativa FICA: é de uma conta só
+        // (o hook só reenvia quando retry.userId é a conta logada), e apagá-la
+        // perdia o cupom confirmado de quem teve a sessão expirada no resgate.
         const { token, pendingAuth, isAuthenticated } = get();
-        if (token || pendingAuth || isAuthenticated) useReferralStore.getState().clear();
-        else useReferralStore.getState().setRetry(null);
+        if (token || pendingAuth || isAuthenticated) useReferralStore.getState().setCode(null);
         clearPreviewQueryOnWeb();
         // preferencesByUser NÃO é limpo: é o que faz as escolhas de onboarding
         // sobreviverem ao logout e ao restart do app.

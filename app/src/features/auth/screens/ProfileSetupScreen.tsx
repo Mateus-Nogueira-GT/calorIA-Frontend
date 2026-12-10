@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -16,7 +15,8 @@ import {
   referralErrorMessage,
   referralsService,
 } from '@shared/services/referrals.service';
-import { useReferralStore } from '@features/referrals/store';
+import { extractReferralCode, useReferralStore } from '@features/referrals/store';
+import { showAlert } from '@shared/utils/show-alert';
 import { loadReferralsEnabled } from '@features/referrals/useReferralsEnabled';
 import { TypingIndicator } from '@features/coach/components/TypingIndicator';
 import { Text, screenShellStyle } from '@shared/components';
@@ -218,9 +218,12 @@ export function validateStep(step: Step, raw: string): StepCheck {
   }
 
   if (step === 'coupon') {
-    // Só normaliza: quem diz se o cupom vale é o servidor, no commitCoupon.
-    // Fora do formato vai como digitado e a recusa vem com o motivo do servidor.
-    return { ok: true, value: normalizeReferralCode(value) ?? value.toUpperCase().replace(/[\s-]/g, '') };
+    // Vazio é "sem cupom" (as opções mandam ''). Texto colado (mensagem de
+    // compartilhar, link) vira o código; nada válido, o Coach pede de novo e
+    // o servidor nunca recebe um código fora do formato.
+    if (!value.trim()) return { ok: true, value: '' };
+    const code = extractReferralCode(value);
+    return code ? { ok: true, value: code } : { ok: false, reason: COUPON_INVALID };
   }
 
   return { ok: true, value };
@@ -325,7 +328,13 @@ function describeSubmitError(error: unknown): string {
   return 'Não foi possível salvar seu perfil. Tente novamente.';
 }
 
+const SESSION_EXPIRED = 'Sua sessão expirou. Entre de novo para terminar o cadastro.';
+/** O perfil já foi salvo: falta só entrar de novo. */
+const SESSION_EXPIRED_SAVED = 'Sua sessão expirou. Entre de novo.';
 const COUPON_REFUSAL_SUFFIX = ' Me manda outro cupom ou toque em "Seguir sem cupom".';
+const COUPON_INVALID =
+  'Esse cupom não parece certo. Me manda os 6 caracteres do cupom ou toque em "Seguir sem cupom".';
+const SKIP_COUPON_OPTION: OptionDef = { value: '', emoji: '➡️', title: 'Seguir sem cupom', description: '' };
 const COUPON_NOT_APPLIED = 'Não deu para aplicar o cupom agora. Seu cadastro foi concluído.';
 const COUPON_REFUSED_STATUSES = [409, 410, 422];
 
@@ -350,33 +359,59 @@ function couponQuestion(pending: string | null): { text: string; options: Option
   };
 }
 
-/** Sem resposta, 5xx ou 429: vale tentar de novo mais tarde. */
-function isRetryable(status: number | undefined): boolean {
-  return status === undefined || status >= 500 || status === 429;
+/** Recusas definitivas do servidor: a nova tentativa não adianta. */
+const COUPON_FINAL_STATUSES = [400, 409, 410, 422];
+
+/**
+ * Dono da sessão atual, lido do store (não do closure do render): depois de
+ * cada await o interceptor pode ter encerrado a sessão (401 com refresh
+ * recusado) ou renovado os tokens do onboarding (setPendingAuth).
+ */
+function currentSessionUserId(): string | null {
+  const s = useAuthStore.getState();
+  if (s.pendingAuth) return s.pendingAuth.user.id;
+  return s.token && s.user ? s.user.id : null;
 }
 
 /**
  * Resgata depois do perfil salvo. Nunca lança: falha no cupom não impede
- * concluir o cadastro. O cupom do link sempre sai do store aqui. Sem rede,
- * 5xx ou 429, o código confirmado vira nova tentativa só deste usuário;
- * qualquer outra resposta descarta.
+ * concluir o cadastro. O cupom do link sempre sai do store aqui.
+ *
+ * A nova tentativa (só deste usuário) é gravada ANTES do resgate: fechar o app
+ * com a chamada em voo não perde o cupom confirmado (o resgate no servidor é
+ * idempotente; repetir devolve granted:false). Sai em resultado definitivo
+ * (sucesso ou 400/409/410/422) e fica nos demais (rede, 5xx, 429, 401).
  */
-async function redeemCoupon(code: string, userId: string | null): Promise<void> {
+async function redeemCoupon(
+  code: string,
+  userId: string | null,
+  sessionAlive: () => boolean,
+): Promise<void> {
   const { setCode, setRetry } = useReferralStore.getState();
   setCode(null);
+  const retryCode = normalizeReferralCode(code);
+  const entry = retryCode && userId ? { code: retryCode, userId } : null;
+  setRetry(entry);
+  // Só apaga se ainda for a mesma: o fim da sessão (clearToken) já limpou, e
+  // "manter" nunca reescreve.
+  const clearIfSame = () => {
+    const current = useReferralStore.getState().retry;
+    if (current && entry && current.code === entry.code && current.userId === entry.userId) {
+      useReferralStore.getState().setRetry(null);
+    }
+  };
   try {
     await referralsService.redeem(code);
-    setRetry(null);
+    clearIfSame();
   } catch (error) {
     const status = errorStatus(error);
-    // Só um código bem formado fica guardado (texto livre como "não tenho"
-    // também chega aqui quando a checagem falhou sem resposta).
-    const retryCode = normalizeReferralCode(code);
-    setRetry(isRetryable(status) && retryCode && userId ? { code: retryCode, userId } : null);
+    if (COUPON_FINAL_STATUSES.includes(status ?? 0)) clearIfSame();
+    // Sessão encerrada no meio (401): "cadastro concluído" seria mentira.
+    if (!sessionAlive()) return;
     if (COUPON_REFUSED_STATUSES.includes(status ?? 0)) {
-      Alert.alert('Cupom', referralErrorMessage(error) ?? COUPON_NOT_APPLIED);
+      showAlert('Cupom', referralErrorMessage(error) ?? COUPON_NOT_APPLIED);
     } else {
-      Alert.alert('Cupom', COUPON_NOT_APPLIED);
+      showAlert('Cupom', COUPON_NOT_APPLIED);
     }
   }
 }
@@ -391,7 +426,6 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
   const setToken = useAuthStore((s) => s.setToken);
   const setProfilePreferences = useAuthStore((s) => s.setProfilePreferences);
   const setProfileComplete = useAuthStore((s) => s.setProfileComplete);
-  const pendingAuth = useAuthStore((s) => s.pendingAuth);
   const user = useAuthStore((s) => s.user);
 
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
@@ -423,6 +457,13 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
   // toques na hora; o state esconde as opções no próximo render.
   const [coachTyping, setCoachTyping] = useState(false);
   const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     // Mesmo cache do useReferralsEnabled: o cadastro faz uma chamada só.
@@ -467,6 +508,16 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
     // usuário continua onde estava. Validar só no envio faria ele refazer todos.
     const check = validateStep(step, value);
     if (!check.ok) {
+      // Cupom inválido: a saída "Seguir sem cupom" fica sempre à mão.
+      // Com o cupom do link, "Usar X" continua à mão.
+      if (step === 'coupon') {
+        const linkCode = useReferralStore.getState().code;
+        setCouponOptions(
+          linkCode
+            ? [{ value: linkCode, emoji: '🎟️', title: `Usar ${linkCode}`, description: '' }, SKIP_COUPON_OPTION]
+            : [SKIP_COUPON_OPTION],
+        );
+      }
       retry(step, displayText, check.reason);
       return;
     }
@@ -628,7 +679,7 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
       if (reason) {
         busyRef.current = false;
         setCoachTyping(false);
-        setCouponOptions([{ value: '', emoji: '➡️', title: 'Seguir sem cupom', description: '' }]);
+        setCouponOptions([SKIP_COUPON_OPTION]);
         // A bolha recusada ganha id próprio: a próxima resposta usa `user-coupon`.
         setMessages([
           ...nextMessages.map((m) => (m.id === 'user-coupon' ? { ...m, id: `user-coupon-${retryCount}` } : m)),
@@ -699,11 +750,22 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
     ]);
   }
 
+  /**
+   * A sessão acabou no meio do envio (401 com refresh recusado → clearToken).
+   * Nada troca a tela sozinho: o cadastro ficava parado sem sessão. Avisa e
+   * volta ao login do stack de auth (o cupom do link segue a regra do store).
+   */
+  function sessionExpired(profileSaved: boolean) {
+    showAlert('Sessão expirada', profileSaved ? SESSION_EXPIRED_SAVED : SESSION_EXPIRED);
+    navigation.reset({ index: 1, routes: [{ name: 'Welcome' }, { name: 'Login' }] });
+  }
+
   async function submitProfile(finalAnswers: Partial<Record<Step, string>>) {
     // As opções somem via `!submitting`, mas isso depende do re-render — um
     // toque duplo real dispara duas chamadas.
     if (submitting) return;
     setSubmitting(true);
+    let sessionOwner: string | null = null;
     try {
       const payload: ProfileSetupPayload = {
         name: finalAnswers.name ?? user?.name ?? '',
@@ -722,8 +784,22 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
         age: Number(finalAnswers.age),
         activityLevel: finalAnswers.activity as ProfileSetupPayload['activityLevel'],
       };
+      // Dono da sessão no início do envio: depois de cada await, só segue se
+      // a sessão ainda for dele (o interceptor pode tê-la encerrado num 401).
+      const ownerId = currentSessionUserId();
+      if (!ownerId) {
+        sessionExpired(false);
+        return;
+      }
+      sessionOwner = ownerId;
+      const sessionAlive = () => currentSessionUserId() === ownerId;
+
       // O interceptor autentica esta chamada com pendingAuth.token.
       await authService.profileSetup(payload);
+      if (!sessionAlive()) {
+        sessionExpired(true);
+        return;
+      }
       setProfilePreferences({
         goal: (finalAnswers.goal as 'lose_weight' | 'gain_muscle' | 'maintain' | 'health') ?? null,
         coachPersonality: (finalAnswers.personality as 'motivational' | 'direct' | 'empathetic' | 'scientific') ?? null,
@@ -732,14 +808,23 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
       // Antes do setToken: o resgate usa o mesmo `api`, ainda autenticado por
       // pendingAuth.token, e o servidor só aceita depois do perfil salvo.
       // redeemCoupon não lança.
-      if (finalAnswers.coupon) await redeemCoupon(finalAnswers.coupon, pendingAuth?.user.id ?? user?.id ?? null);
+      if (finalAnswers.coupon) {
+        await redeemCoupon(finalAnswers.coupon, ownerId, sessionAlive);
+        if (!sessionAlive()) {
+          sessionExpired(true);
+          return;
+        }
+      }
 
       // Autentica só DEPOIS do perfil salvo: setToken troca a árvore de
       // navegação na hora, e o dashboard busca as metas ao montar. Antes,
       // ele montava com o request em voo (metas zeradas) e uma falha aqui
       // deixava a conta autenticada sem altura/peso/objetivo.
-      if (pendingAuth) {
-        setToken(pendingAuth.token, pendingAuth.user, pendingAuth.refreshToken);
+      // Sempre os tokens ATUAIS: um refresh durante o envio troca pendingAuth,
+      // e os capturados no render já foram substituídos no servidor.
+      const current = useAuthStore.getState().pendingAuth;
+      if (current) {
+        setToken(current.token, current.user, current.refreshToken);
       }
 
       // R6: esta tela também recebe quem JÁ tem sessão e só não terminou o
@@ -751,9 +836,16 @@ export function ProfileSetupScreen({ navigation }: AuthStackScreenProps<'Profile
       // Segue no onboarding: tocar de novo na última opção reenvia.
       // A mensagem do backend era descartada — o usuário via "tente novamente"
       // sem saber o que corrigir, e repetia o mesmo erro.
-      Alert.alert('Erro', describeSubmitError(error));
+      // 401 que encerrou a sessão: "tente de novo" não adianta, volta ao login.
+      if (sessionOwner && currentSessionUserId() !== sessionOwner) {
+        sessionExpired(false);
+        return;
+      }
+      // showAlert: Alert.alert é no-op na web e o erro sumia no navegador.
+      showAlert('Erro', describeSubmitError(error));
     } finally {
-      setSubmitting(false);
+      // Depois do reset para o login a tela já desmontou.
+      if (mountedRef.current) setSubmitting(false);
     }
   }
 

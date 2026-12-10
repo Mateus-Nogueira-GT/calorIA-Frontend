@@ -114,7 +114,7 @@ const routes: FastifyPluginAsyncZod = async (f) => {
 const referralsRoutes: FastifyPluginAsyncZod = async (f) => {
   f.addHook('preHandler', async () => assertReferralsEnabled())
   f.get('/referrals', { schema: { querystring: referralsQuerySchema } }, (req) =>
-    listReferrals(f, req.query.limit),
+    listReferrals(f, req.query),
   )
   f.post(
     '/referrals/:userId/disable',

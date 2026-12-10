@@ -217,19 +217,31 @@ describe('preferências por usuário sem localStorage (RN puro — L1)', () => {
 describe('logout e cupom de indicação', () => {
   afterEach(() => useReferralStore.setState({ code: null, retry: null }));
 
-  it('logout apaga o cupom do link e a nova tentativa', () => {
+  it('logout apaga o cupom do link, mas mantém a nova tentativa (é da conta, só ela reenvia)', () => {
     useAuthStore.getState().setToken('t', { id: 'u1', name: 'Ana', email: 'a@e.test' }, 'r');
     useReferralStore.setState({ code: 'K7MX3P', retry: { code: 'K7MX3P', userId: 'u1' } });
     useAuthStore.getState().clearToken();
     expect(useReferralStore.getState().code).toBeNull();
-    expect(useReferralStore.getState().retry).toBeNull();
+    // Sessão expirada no meio do resgate não pode perder o cupom confirmado:
+    // o hook só reenvia quando retry.userId é a conta logada.
+    expect(useReferralStore.getState().retry).toEqual({ code: 'K7MX3P', userId: 'u1' });
+  });
+
+  it('sessão do onboarding encerrada (pendingAuth) também mantém a nova tentativa', () => {
+    useAuthStore.setState({ token: null, isAuthenticated: false, user: null });
+    useAuthStore.getState().setPendingAuth('t', { id: 'u1', name: 'Ana', email: 'a@e.test' }, 'r');
+    useReferralStore.setState({ code: 'K7MX3P', retry: { code: 'K7MX3P', userId: 'u1' } });
+    useAuthStore.getState().clearToken();
+    expect(useReferralStore.getState().code).toBeNull();
+    expect(useReferralStore.getState().retry).toEqual({ code: 'K7MX3P', userId: 'u1' });
   });
 
   it('sem sessão, clearToken não apaga o cupom do link de quem ainda vai se cadastrar', () => {
     useAuthStore.setState({ token: null, isAuthenticated: false, pendingAuth: null, user: null });
-    useReferralStore.setState({ code: 'K7MX3P', retry: null });
+    useReferralStore.setState({ code: 'K7MX3P', retry: { code: 'ABC234', userId: 'u9' } });
     useAuthStore.getState().clearToken();
     expect(useReferralStore.getState().code).toBe('K7MX3P');
+    expect(useReferralStore.getState().retry).toEqual({ code: 'ABC234', userId: 'u9' });
   });
 });
 

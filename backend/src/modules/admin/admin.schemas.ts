@@ -153,7 +153,17 @@ export const invitesQuerySchema = z.object({
 
 export const referralsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(100),
+  // Teto: sem ele, offset=1e21 chegava ao Postgres e virava erro do servidor.
+  offset: z.coerce.number().int().min(0).max(100000).default(0),
+  /** Cupom exato (normalizado) ou parte do e-mail/nome. Vazio depois do trim = sem filtro. */
+  q: z
+    .string()
+    .trim()
+    .max(100)
+    .optional()
+    .transform((q) => (q ? q : undefined)),
 })
+export type ReferralsQuery = z.infer<typeof referralsQuerySchema>
 
 // ─── Liberação manual de créditos e acesso ilimitado ────────────────────────
 

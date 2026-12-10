@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { adminService } from '@shared/services/admin.service';
-import { ReferralsTab } from './ReferralsTab';
+import { REFERRALS_SEARCH_DEBOUNCE_MS, ReferralsTab } from './ReferralsTab';
 
 jest.mock('@shared/services/admin.service', () => ({
   adminService: { referrals: jest.fn(), setReferralDisabled: jest.fn() },
@@ -22,10 +22,13 @@ const row = (id: string, extra: Record<string, unknown> = {}) => ({
 });
 const flush = () => act(async () => {});
 
+const page = (items: unknown[], hasMore = false) => ({ items, hasMore });
+
 beforeEach(() => {
   jest.clearAllMocks();
-  referrals.mockResolvedValue([row('a'), row('b', { disabled: true })]);
+  referrals.mockResolvedValue(page([row('a'), row('b', { disabled: true })]));
 });
+afterEach(() => jest.useRealTimers());
 
 it('lista nome, cupom, entradas, recompensadas, limite e créditos', async () => {
   const screen = render(<ReferralsTab />);
@@ -69,7 +72,7 @@ it('mostra erro da ação sem mudar a linha', async () => {
 });
 
 it('estado vazio e de erro com nova tentativa', async () => {
-  referrals.mockResolvedValueOnce([]);
+  referrals.mockResolvedValueOnce(page([]));
   const empty = render(<ReferralsTab />);
   await flush();
   expect(empty.getByText('Nenhuma indicação encontrada.')).toBeTruthy();
@@ -77,4 +80,61 @@ it('estado vazio e de erro com nova tentativa', async () => {
   const failed = render(<ReferralsTab />);
   await flush();
   expect(failed.getByText('Não foi possível carregar as indicações')).toBeTruthy();
+});
+
+it('créditos ganhos já vêm em créditos: 3 com crédito = 45 créditos', async () => {
+  referrals.mockResolvedValue(page([row('a', { rewarded: 3, capped: 0, joined: 3, earnedCredits: 45 })]));
+  const screen = render(<ReferralsTab />);
+  await flush();
+  expect(screen.getByText(/3 com crédito · 0 acima do limite · 45 créditos ganhos/)).toBeTruthy();
+});
+
+it('primeira página sem busca e com offset 0', async () => {
+  render(<ReferralsTab />);
+  await flush();
+  expect(referrals).toHaveBeenCalledWith({ q: undefined, offset: 0 });
+});
+
+it('busca por cupom, e-mail ou nome depois de uma pausa na digitação', async () => {
+  jest.useFakeTimers();
+  const screen = render(<ReferralsTab />);
+  await flush();
+  referrals.mockClear();
+  referrals.mockResolvedValue(page([row('z', { code: 'K7MX3P', name: 'Zé' })]));
+  fireEvent.changeText(screen.getByLabelText('Buscar por cupom, e-mail ou nome'), ' k7mx3p ');
+  await act(async () => {
+    jest.advanceTimersByTime(REFERRALS_SEARCH_DEBOUNCE_MS - 50);
+  });
+  expect(referrals).not.toHaveBeenCalled();
+  await act(async () => {
+    jest.advanceTimersByTime(50);
+  });
+  expect(referrals).toHaveBeenLastCalledWith({ q: 'k7mx3p', offset: 0 });
+  expect(screen.getByText('Zé')).toBeTruthy();
+  expect(screen.queryByText('Pessoa a')).toBeNull();
+});
+
+it('enviar pelo teclado busca na hora, sem esperar a pausa', async () => {
+  jest.useFakeTimers();
+  const screen = render(<ReferralsTab />);
+  await flush();
+  referrals.mockClear();
+  const input = screen.getByLabelText('Buscar por cupom, e-mail ou nome');
+  fireEvent.changeText(input, 'bruna');
+  fireEvent(input, 'submitEditing');
+  await flush();
+  expect(referrals).toHaveBeenCalledWith({ q: 'bruna', offset: 0 });
+});
+
+it('Carregar mais pede a próxima página e soma às linhas', async () => {
+  referrals.mockResolvedValueOnce(page([row('a'), row('b')], true));
+  const screen = render(<ReferralsTab />);
+  await flush();
+  referrals.mockResolvedValueOnce(page([row('c')], false));
+  fireEvent.press(screen.getByText('Carregar mais'));
+  await flush();
+  expect(referrals).toHaveBeenLastCalledWith({ q: undefined, offset: 2 });
+  expect(screen.getByText('Pessoa a')).toBeTruthy();
+  expect(screen.getByText('Pessoa c')).toBeTruthy();
+  expect(screen.queryByText('Carregar mais')).toBeNull();
 });

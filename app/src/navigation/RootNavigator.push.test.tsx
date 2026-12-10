@@ -10,6 +10,7 @@ import { useAuthStore } from '@features/auth/store';
 import { useInviteStore } from '@features/invites/store';
 import api from '@shared/services/api';
 import { resetPushRuntimeState } from '@shared/services/push.service';
+import { resetReferralsEnabledCache } from '@features/referrals/useReferralsEnabled';
 
 jest.mock('@shared/services/api', () => ({
   __esModule: true,
@@ -62,6 +63,16 @@ jest.mock('@features/evolution/screens/EvolutionScreen', () => {
   };
 });
 
+jest.mock('@features/referrals/screens/ReferralScreen', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const ReactMod = require('react');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { Text } = require('react-native');
+  return {
+    ReferralScreen: () => ReactMod.createElement(Text, { testID: 'active-route' }, 'Referral'),
+  };
+});
+
 jest.mock('@features/auth/screens/WelcomeScreen', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const ReactMod = require('react');
@@ -85,7 +96,7 @@ const payloadsFixture = JSON.parse(
   ignored: Array<{ data: Record<string, unknown> }>;
 };
 
-const apiMock = api as unknown as { post: jest.Mock };
+const apiMock = api as unknown as { post: jest.Mock; get: jest.Mock };
 const notificationsMock = Notifications as unknown as {
   getPermissionsAsync: jest.Mock;
   __emitResponse: (response: unknown) => void;
@@ -128,6 +139,8 @@ beforeEach(async () => {
   useInviteStore.setState({ token: null, hydrated: true });
   jest.spyOn(Linking, 'getInitialURL').mockResolvedValue(null);
   apiMock.post.mockResolvedValue({ status: 204, data: undefined });
+  apiMock.get.mockResolvedValue({ status: 200, data: null });
+  resetReferralsEnabledCache();
 });
 
 afterEach(() => {
@@ -270,6 +283,56 @@ describe('RootNavigator — toque na notificação (B4)', () => {
         expect(apiMock.post).not.toHaveBeenCalledWith('/push/opened', expect.anything(), expect.anything());
       },
     );
+  });
+
+  describe('toque em notificação de indicação (referral_reward)', () => {
+    const signIn = () =>
+      useAuthStore.setState({
+        isAuthenticated: true,
+        user: { id: 'u1', name: 'Ana', email: 'ana@example.test' },
+        hasHydrated: true,
+        profileComplete: true,
+        sessionGeneration: 1,
+      });
+    const config = (enabled: boolean | 'offline') =>
+      apiMock.get.mockImplementation(async (url: string) => {
+        if (url === '/referrals/config') {
+          if (enabled === 'offline') throw new Error('Network Error');
+          return { status: 200, data: { enabled, rewardCredits: 15 } };
+        }
+        return { status: 200, data: null };
+      });
+
+    it('com Indique e ganhe ligado, abre a tela de indicação', async () => {
+      config(true);
+      signIn();
+      const screen = render(<RootNavigator />);
+      expect(await screen.findByText('App:Dashboard')).toBeTruthy();
+      act(() => {
+        notificationsMock.__emitResponse(makeResponse({ type: 'referral_reward' }));
+      });
+      expect(await screen.findByText('Referral')).toBeTruthy();
+    });
+
+    it.each([
+      ['desligado', false as const],
+      ['config indisponível', 'offline' as const],
+    ])('com Indique e ganhe %s (push antigo), ignora a rota e fica no início', async (_label, enabled) => {
+      config(enabled);
+      signIn();
+      const screen = render(<RootNavigator />);
+      expect(await screen.findByText('App:Dashboard')).toBeTruthy();
+      act(() => {
+        notificationsMock.__emitResponse(makeResponse({ type: 'referral_reward' }));
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(apiMock.get).toHaveBeenCalledWith('/referrals/config'));
+      await act(async () => {});
+      expect(screen.queryByText('Referral')).toBeNull();
+      expect(screen.getByText('App:Dashboard')).toBeTruthy();
+    });
   });
 
   describe('reativação do aparelho a cada abertura', () => {
