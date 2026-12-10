@@ -10,6 +10,7 @@ import { StreakBadge } from '../components/StreakBadge';
 import { WeeklyCalorieChart } from '../components/WeeklyCalorieChart';
 import { ProfileMenuItem } from '../components/ProfileMenuItem';
 import { useAuthStore } from '@features/auth/store';
+import { useReferralsEnabled } from '@features/referrals/useReferralsEnabled';
 
 /**
  * Exigência do Google Play: a política precisa estar linkada na ficha da loja
@@ -34,6 +35,7 @@ const coachPersonalityLabels = {
 export function ProfileScreen({ navigation }: TabScreenProps<'Profile'>): React.JSX.Element {
   const { user, weeklyData, streak, loading, isAdmin, handleLogout, handleDeleteAccount } =
     useProfile();
+  const referralsEnabled = useReferralsEnabled();
   const profilePreferences = useAuthStore((state) => state.profilePreferences);
 
   function confirmLogout() {
@@ -117,6 +119,14 @@ export function ProfileScreen({ navigation }: TabScreenProps<'Profile'>): React.
             onPress={() => navigation.navigate('Credits')}
             testID="profile-credits-btn"
           />
+          {referralsEnabled && (
+            <ProfileMenuItem
+              label="Indique e ganhe"
+              description="Seu cupom para convidar amigos"
+              onPress={() => navigation.navigate('Referral')}
+              testID="profile-referral-btn"
+            />
+          )}
           {isAdmin && (
             <ProfileMenuItem
               label="Administração"

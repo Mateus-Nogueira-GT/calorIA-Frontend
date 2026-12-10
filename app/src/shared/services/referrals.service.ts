@@ -12,7 +12,7 @@ export interface ReferralSummary {
   monthlyCap: number;
   rewardedThisMonth: number;
   totals: { joined: number; rewarded: number; earnedCredits: number };
-  referrals: { firstName: string; createdAt: string; rewarded: boolean }[];
+  referrals: { firstName: string | null; createdAt: string; rewarded: boolean }[];
 }
 export interface RedeemResult {
   granted: boolean;

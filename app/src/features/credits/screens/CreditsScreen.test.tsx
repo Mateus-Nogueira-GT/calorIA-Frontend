@@ -1,12 +1,15 @@
 import React from 'react';
-import { act, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import { CreditsScreen } from './CreditsScreen';
 import { useCreditsStore } from '../store';
 import { useAuthStore } from '@features/auth/store';
 import { creditsService, Wallet } from '@shared/services/credits.service';
+import { useReferralsEnabled } from '@features/referrals/useReferralsEnabled';
 
+const mockNavigate = jest.fn();
+jest.mock('@features/referrals/useReferralsEnabled', () => ({ useReferralsEnabled: jest.fn() }));
 jest.mock('@react-navigation/native', () => ({
-  useNavigation: () => ({ navigate: jest.fn() }),
+  useNavigation: () => ({ navigate: mockNavigate }),
   useFocusEffect: (effect: () => void) => {
     const ReactHooks = jest.requireActual('react');
     ReactHooks.useEffect(effect, [effect]);
@@ -36,6 +39,7 @@ const wallet: Wallet = {
 const ledger = creditsService.ledger as jest.Mock;
 beforeEach(() => {
   jest.clearAllMocks();
+  (useReferralsEnabled as jest.Mock).mockReturnValue(false);
   useAuthStore.setState({
     sessionGeneration: 30,
     isAuthenticated: true,
@@ -133,4 +137,27 @@ it('recarga desligada: sem botão de compra', async () => {
   const screen = render(<CreditsScreen />);
   await screen.findByText('12 créditos disponíveis');
   expect(screen.queryByText('Comprar créditos')).toBeNull();
+});
+
+it('Indique e ganhe só aparece com a função ligada e leva à tela', async () => {
+  const off = render(<CreditsScreen />);
+  await off.findByText('12 créditos disponíveis');
+  expect(off.queryByText('Indique e ganhe')).toBeNull();
+  off.unmount();
+  (useReferralsEnabled as jest.Mock).mockReturnValue(true);
+  const on = render(<CreditsScreen />);
+  fireEvent.press(await on.findByText('Indique e ganhe'));
+  expect(mockNavigate).toHaveBeenCalledWith('Referral');
+});
+it('rotula lançamentos de cupom e de indicação', async () => {
+  ledger.mockResolvedValue({
+    items: [
+      { id: 'r1', units: 15, kind: 'referral_bonus', operation_id: null, created_at: '2026-12-01T12:00:00Z' },
+      { id: 'r2', units: 15, kind: 'referral_reward', operation_id: null, created_at: '2026-12-02T12:00:00Z' },
+    ],
+    next_cursor: null,
+  });
+  const screen = render(<CreditsScreen />);
+  expect(await screen.findByText('Cupom de indicação')).toBeTruthy();
+  expect(screen.getByText('Indicação de amigo')).toBeTruthy();
 });
