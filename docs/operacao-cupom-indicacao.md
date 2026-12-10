@@ -13,7 +13,7 @@ O backend sai **desligado** (`REFERRALS_ENABLED=false`).
 
 | Rota | Quem | Para quê |
 |---|---|---|
-| `GET /referrals/config` | público | `{ enabled, rewardCredits }`; o app vai usar para decidir se mostra o cupom (plano 2, ainda não existe) |
+| `GET /referrals/config` | público | `{ enabled, rewardCredits }`; o app usa para decidir se mostra o cupom e a tela Indique e ganhe |
 | `GET /referrals/me` | usuário (JWT) | código, link, texto de compartilhar, teto, totais e lista de indicados |
 | `POST /referrals/check` | usuário (JWT) | valida um código antes de resgatar (10 req/min) |
 | `POST /referrals/redeem` | usuário (JWT) | resgata o código e concede os créditos (10 req/min) |
@@ -23,6 +23,36 @@ O backend sai **desligado** (`REFERRALS_ENABLED=false`).
 
 Com a chave desligada, `/me`, `/check`, `/redeem` e as rotas de admin respondem 404
 (`NOT_FOUND`, "Recurso não encontrado"); só `/config` segue respondendo (com `enabled:false`).
+
+## No app
+
+Tudo some com a chave desligada (`GET /referrals/config` com `enabled:false`).
+
+- **Cadastro:** último passo do ProfileSetup, opcional. Quem chegou pelo link vê o
+  cupom já oferecido ("Usar K7MX3P" / "Não usar"); os demais podem digitar. O código
+  é conferido (`/check`) antes de salvar o perfil e resgatado (`/redeem`) depois.
+  Cupom recusado mostra o motivo e a pessoa segue sem ele. Depois do ProfileSetup
+  não há onde digitar cupom.
+- **Cupom do link:** o app guarda o código de `…/convite?c=CODIGO` (web, universal
+  link ou `caloria://convite?c=`) só para oferecer no ProfileSetup. Quem já tem conta
+  com perfil completo e toca no link não resgata nada: o código é descartado. Logout
+  também descarta.
+- **Nova tentativa:** se o resgate confirmado no cadastro falhar por rede, 5xx ou 429,
+  o app tenta de novo em silêncio na próxima abertura, só para a mesma conta.
+  Sucesso ou recusa (400/409/410/422) encerram; 401/429/rede/5xx mantêm.
+- **Indique e ganhe:** tela com o código, compartilhar e a lista de indicados,
+  aberta pelo Perfil e pela tela de Créditos. O push "Ana entrou pelo seu cupom"
+  abre essa tela.
+- **Web:** `/convite?c=CODIGO` sem sessão mostra a página do cupom, com copiar,
+  links das lojas e "Continuar no navegador".
+- **Admin:** aba "Indicações" no app de admin, com a lista e o botão para
+  desativar/reativar o código de um usuário.
+
+**Cache da chave:** o app lê `/referrals/config` uma vez por sessão e guarda o
+resultado enquanto está aberto. Desligar a chave só esconde o cupom e a tela depois
+que o app é reiniciado; até lá, telas abertas podem mostrar erro de conexão (as rotas
+passam a responder 404). Da mesma forma, ligar a chave só aparece para quem já tinha
+o app aberto com a chave desligada depois de reiniciar.
 
 ## Ordem para ligar
 
@@ -92,9 +122,8 @@ GROUP BY r.month_key, r.referrer_id, p.full_name
 ORDER BY r.month_key DESC, sem_recompensa DESC;
 ```
 
-Para frear abuso, o admin usa hoje as rotas da API
-(`POST /api/admin/referrals/:userId/disable`). A aba "Indicações" no app de admin
-vem com o plano 2 e ainda não existe.
+Para frear abuso, o admin desativa o código na aba "Indicações" do app de admin
+(ou direto pela API: `POST /api/admin/referrals/:userId/disable`).
 
 ## Riscos conhecidos
 
