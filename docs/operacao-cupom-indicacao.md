@@ -17,7 +17,7 @@ O backend sai **desligado** (`REFERRALS_ENABLED=false`).
 | `GET /referrals/me` | usuário (JWT) | código, link, texto de compartilhar, teto, totais e lista de indicados |
 | `POST /referrals/check` | usuário (JWT) | valida um código antes de resgatar (10 req/min) |
 | `POST /referrals/redeem` | usuário (JWT) | resgata o código e concede os créditos (10 req/min) |
-| `GET /admin/referrals` | admin | lista indicações (`?limit=`) |
+| `GET /admin/referrals` | admin | lista indicações: `?q=` (cupom exato, ou trecho do e-mail/nome), `?limit=` (padrão 100, máx. 200), `?offset=`; devolve `{ items, hasMore }` |
 | `POST /admin/referrals/:userId/disable` | admin | desativa o código do usuário |
 | `POST /admin/referrals/:userId/enable` | admin | reativa o código |
 
@@ -31,27 +31,45 @@ Tudo some com a chave desligada (`GET /referrals/config` com `enabled:false`).
 - **Cadastro:** último passo do ProfileSetup, opcional. Quem chegou pelo link vê o
   cupom já oferecido ("Usar K7MX3P" / "Não usar"); os demais podem digitar. O código
   é conferido (`/check`) antes de salvar o perfil e resgatado (`/redeem`) depois.
-  Cupom recusado mostra o motivo e a pessoa segue sem ele. Depois do ProfileSetup
-  não há onde digitar cupom.
+  Cupom recusado mostra o motivo e a pessoa segue sem ele. Texto colado (a mensagem
+  de compartilhar, o link ou "cupom K7MX3P") vira o código; sem código válido o coach
+  pede os 6 caracteres e oferece "Seguir sem cupom", sem chamar o servidor. Depois do
+  ProfileSetup não há onde digitar cupom.
 - **Cupom do link:** o app guarda o código de `…/convite?c=CODIGO` (web, universal
   link ou `caloria://convite?c=`) só para oferecer no ProfileSetup. Quem já tem conta
   com perfil completo e toca no link não resgata nada: o código é descartado. Logout
   também descarta.
-- **Nova tentativa:** se o resgate confirmado no cadastro falhar por rede, 5xx ou 429,
-  o app tenta de novo em silêncio na próxima abertura, só para a mesma conta.
-  Sucesso ou recusa (400/409/410/422) encerram; 401/429/rede/5xx mantêm.
+- **Nova tentativa:** o cupom confirmado no cadastro é guardado (só para a mesma
+  conta) **antes** do resgate: se o app fechar com a chamada em voo, ou o resgate
+  falhar por rede, 5xx, 429 ou 401, o app tenta de novo em silêncio na próxima
+  abertura. Sucesso ou recusa (400/409/410/422) encerram. O resgate é idempotente
+  (repetir devolve `granted:false`). Se a sessão acabar durante o envio (401 com
+  refresh recusado), o app não restaura a sessão e o logout apaga a tentativa.
 - **Indique e ganhe:** tela com o código, compartilhar e a lista de indicados,
   aberta pelo Perfil e pela tela de Créditos. O push "Ana entrou pelo seu cupom"
-  abre essa tela.
+  abre essa tela só se a chave estiver ligada (push antigo com a chave desligada é
+  ignorado); `/referrals/me` com 404 mostra "Indique e ganhe não está disponível agora.".
+- **Copiar no celular:** não existe. O app não tem módulo nativo de área de
+  transferência (nem `expo-clipboard` nem `@react-native-clipboard/clipboard`) e um
+  módulo nativo novo não chega por OTA (`runtimeVersion` por fingerprint). No
+  celular o cupom é selecionável e há "Compartilhar". Para ter "Copiar" no nativo é
+  preciso um build de loja com um desses módulos.
 - **Web:** `/convite?c=CODIGO` sem sessão mostra a página do cupom, com copiar,
-  links das lojas e "Continuar no navegador".
-- **Admin:** aba "Indicações" no app de admin, com a lista e o botão para
-  desativar/reativar o código de um usuário.
+  links das lojas e "Continuar no navegador". Enquanto a config não chega, uma tela
+  neutra espera até 3 s; ligada a tempo, abre a página do cupom; desligada, com
+  falha ou demora, segue o fluxo normal e a página não aparece mais naquela sessão
+  (o cupom continua oferecido no cadastro). Na tela Indique e ganhe, a web tem
+  "Copiar cupom" e "Copiar link"; sem Web Share (desktop), "Compartilhar" copia a
+  mensagem pronta.
+- **Admin:** aba "Indicações" no app de admin, com busca ("Buscar por cupom, e-mail
+  ou nome": cupom exato, ou trecho do e-mail/nome), "Carregar mais" (páginas de 100)
+  e o botão para desativar/reativar o código de um usuário. "Créditos ganhos" já é
+  em créditos (15 por indicação com crédito).
 
 **Cache da chave:** o app lê `/referrals/config` uma vez por sessão e guarda o
 resultado enquanto está aberto. Desligar a chave só esconde o cupom e a tela depois
-que o app é reiniciado; até lá, telas abertas podem mostrar erro de conexão (as rotas
-passam a responder 404). Da mesma forma, ligar a chave só aparece para quem já tinha
+que o app é reiniciado; até lá, as rotas passam a responder 404 e a tela Indique e
+ganhe mostra "Indique e ganhe não está disponível agora.". Da mesma forma, ligar a chave só aparece para quem já tinha
 o app aberto com a chave desligada depois de reiniciar.
 
 ## Ordem para ligar
@@ -122,8 +140,8 @@ GROUP BY r.month_key, r.referrer_id, p.full_name
 ORDER BY r.month_key DESC, sem_recompensa DESC;
 ```
 
-Para frear abuso, o admin desativa o código na aba "Indicações" do app de admin
-(ou direto pela API: `POST /api/admin/referrals/:userId/disable`).
+Para frear abuso, o admin busca o cupom (ou o e-mail) na aba "Indicações" do app de
+admin e desativa o código (ou direto pela API: `POST /api/admin/referrals/:userId/disable`).
 
 ## Riscos conhecidos
 
